@@ -13,7 +13,7 @@ import { factsSetForAnswer, loadQuestions, loadStudentAnswers, readSummaryBlocks
 import type { Condition, ContentBlock, DecisionQuestion, Facts } from '../domain/decision/types.js';
 import { authorizeAppRequest } from './app.js';
 
-const conditionSchema: z.ZodType<Condition> = z.lazy(() => z.union([
+export const conditionSchema: z.ZodType<Condition> = z.lazy(() => z.union([
   z.object({ all: z.array(conditionSchema) }).strict(),
   z.object({ any: z.array(conditionSchema) }).strict(),
   z.object({ not: conditionSchema }).strict(),
@@ -34,7 +34,7 @@ const nextRuleSchema = z.union([
   z.object({ when: conditionSchema, next: z.string().min(1) }).strict(),
   z.object({ default: z.string().min(1) }).strict(),
 ]);
-const questionSchema: z.ZodType<DecisionQuestion> = z.object({
+export const questionSchema: z.ZodType<DecisionQuestion> = z.object({
   key: z.string().regex(/^[a-z][a-z0-9_]*$/),
   text: z.string().min(1),
   answer_type: z.enum(['SINGLE_CHOICE', 'MULTI_CHOICE', 'TEXT', 'NUMBER', 'BOOLEAN']),
@@ -47,7 +47,7 @@ const questionSchema: z.ZodType<DecisionQuestion> = z.object({
   content_blocks: z.array(blockSchema).default([]),
   active: z.boolean().default(true),
 }).strict();
-const adminPutSchema = z.object({ questions: z.array(questionSchema).min(1).max(100) }).strict();
+export const adminPutSchema = z.object({ questions: z.array(questionSchema).min(1).max(100) }).strict();
 const studentQuerySchema = z.object({ student_id: z.string().uuid() }).strict();
 const answerBodySchema = z.object({ student_id: z.string().uuid(), question_key: z.string().min(1), answer: z.unknown() }).strict();
 
@@ -96,7 +96,7 @@ async function studentStatusTx(tx: Tx, studentId: string): Promise<string | null
   return student?.status ?? null;
 }
 
-async function upsertQuestion(tx: Tx, question: DecisionQuestion): Promise<void> {
+export async function upsertQuestion(tx: Tx, question: DecisionQuestion): Promise<void> {
   await tx`
     INSERT INTO questions (key, text, answer_type, options, is_start, priority, show_if, sets_facts, next_rules, content_blocks, active)
     VALUES (

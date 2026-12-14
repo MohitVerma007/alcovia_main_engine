@@ -11,6 +11,7 @@ import { registerQuestionRoutes } from './http/questions.js';
 import { installAdminAuth, registerAdminAuthRoutes } from './http/admin-auth.js';
 import { registerAdminPageRoutes } from './http/admin.js';
 import { registerAdminControlRoutes } from './http/admin-controls.js';
+import { registerAdminEditorRoutes } from './http/admin-editors.js';
 
 export function buildApp(): FastifyInstance {
   registerReminderHandlers();
@@ -33,6 +34,7 @@ export function buildApp(): FastifyInstance {
   registerAdminAuthRoutes(app);
   registerAdminPageRoutes(app);
   registerAdminControlRoutes(app);
+  registerAdminEditorRoutes(app);
   return app;
 }
 

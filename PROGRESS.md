@@ -20,7 +20,7 @@ Update this file at the end of every phase. It is the only memory between sessio
 - [x] Task 08 A: admin auth, pipeline, student detail
 - [x] Task 08 B: needs attention, outbox, notification history
 - [x] Task 09 A: controls (trial, pause/resume, resend, clock, tick, mock toggles, simulators)
-- [ ] Task 09 B: config, template and question editors
+- [x] Task 09 B: config, template and question editors
 - [ ] Task 10 A: stuck sweep, activity ingestion, study-log nudges
 - [ ] Task 10 B: missed sessions, inactivity escalation
 - [ ] Task 11 A: chaos/e2e tests, demo script
@@ -64,6 +64,7 @@ Update this file at the end of every phase. It is the only memory between sessio
 - 2026-12-15, Task 08 B: Rendered notification bodies redact parent-link tokens before display, preserving Phase A's no-raw-token rule while showing the stored message. No schema changes were needed. `npm run typecheck && npm test` passes all 138 tests.
 - 2026-12-15, Task 09 A: Trial UI uses a render-time idempotency key and the existing atomic onboarding transaction. Pause/resume and manual resends serialize on the student row and write admin-actor events; `paused since` comes from the latest unmatched PAUSED event rather than adding duplicate state columns.
 - 2026-12-15, Task 09 A: Added virtual-clock/worker/mock-provider controls and gated simulators that call the signed payment webhook and app question/event APIs internally. App-event domain functions accept an optional actor so simulator events preserve the admin actor while normal app requests keep `student:app`. No schema changes were needed. `npm run typecheck && npm test` passes all 144 tests.
+- 2026-12-15, Task 09 B: Config edits use `saveConfigKey` for the existing per-key Zod validation; template placeholders are checked against the supported variable list before preview/save; question edits use the same schema, graph validator and versioned upsert as the admin API. Each successful page save writes before/after JSON to `admin_audit` in the same transaction. `npm run typecheck && npm test` passes all 148 tests.
 
 ## Deviations from task files
 - Task 01 A: `npm test` could not complete its Postgres-backed checks because no server is listening on localhost:5432 and Docker Desktop's daemon is unavailable. `npm run typecheck` passes.
@@ -90,6 +91,7 @@ Update this file at the end of every phase. It is the only memory between sessio
 - Task 08 B: Added `/admin/attention` and `/admin/outbox`, the nav attention count, filters, status-specific guidance, notification attempts and rendered bodies on student detail, fallback-chain explanations, and `tests/admin-phase-b.test.ts`. Tests cover all student attention reasons, threshold timing, mock email bounce, outbox filters, count parity and fallback ordering. No schema changes were needed. `npm run typecheck && npm test` passes all 138 tests.
 - Task 08 B deviation: Raw parent-link tokens in rendered notification bodies are replaced with a redaction marker to honor the existing no-token display invariant.
 - Task 09 A: Added `src/domain/admin-controls.ts` and `src/http/admin-controls.ts`, registered the routes, extended the shared nav and student/pipeline pages with controls, allowed simulator-originated app events to carry the admin actor, and added `tests/admin-phase-a-controls.test.ts`. Coverage includes trial idempotency, pause/resume deferral, parent/APK/failed-message resends, quiet-hour override, CSRF, production simulator gating, clock/worker/mock controls, signed duplicate payments, app events and the answer-next-question helper. No schema changes were needed. `npm run typecheck && npm test` passes all 144 tests.
+- Task 09 B: Added `/admin/config`, `/admin/templates`, `/admin/questions`, and `/admin/audit`; extended the admin navigation, added the audit table/index, and added real-Postgres editor tests for config rollback/auditing, live reminder cadence and quiet-hour push, placeholder rejection/rendering, graph cycle rejection and branch updates. The question editor uses a JSON tree textarea for both simple and advanced fields; this is the task's allowed JSON-editor path. Rebuilt the database with `npm run db:reset`; `npm run typecheck && npm test` passes all 148 tests.
 
 ## Known gaps
 - Task 01 A: Run `npm run db:reset && npm test` once to confirm the reset command itself from an empty database; the current full test run passed against the configured real test database.
@@ -98,3 +100,4 @@ Update this file at the end of every phase. It is the only memory between sessio
 - Task 07 A: Added `questions.content_blocks JSONB NOT NULL DEFAULT '[]'::jsonb` for fact-gated content shown with questions.
 - Task 07 B: Added `student_answers.answer_order BIGSERIAL NOT NULL UNIQUE` to preserve answer order when multiple virtual-clock writes share the same timestamp.
 - Task 08 A: No schema changes.
+- Task 09 B: Added `admin_audit` with actor, action, target, before/after JSONB snapshots and a descending timestamp index.

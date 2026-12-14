@@ -154,6 +154,17 @@ CREATE TABLE automation_configs (
   updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
+CREATE TABLE admin_audit (
+  id       BIGSERIAL PRIMARY KEY,
+  admin_id UUID NOT NULL REFERENCES admin_users(id),
+  action   TEXT NOT NULL,
+  target   TEXT NOT NULL,
+  before   JSONB,
+  after    JSONB,
+  at       TIMESTAMPTZ NOT NULL DEFAULT virtual_now()
+);
+CREATE INDEX idx_admin_audit_at ON admin_audit(at DESC, id DESC);
+
 
 CREATE TABLE message_templates (
   id         UUID PRIMARY KEY DEFAULT gen_random_uuid(),
