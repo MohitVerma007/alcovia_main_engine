@@ -158,10 +158,12 @@ function nextPhoneChannel(current: DueNotification['channel'], order: readonly (
   return currentIndex >= 0 ? phoneChain[currentIndex + 1] ?? null : null;
 }
 
-function sequenceFromDedupeKey(dedupeKey: string): number {
-  const seq = Number(dedupeKey.split(':')[2]);
-  if (!Number.isSafeInteger(seq) || seq < 0) throw new Error(`Invalid notification dedupe sequence: ${dedupeKey}`);
-  return seq;
+function sequenceFromDedupeKey(dedupeKey: string): number | string {
+  const seq = dedupeKey.split(':')[2];
+  if (seq && /^resend-\d+$/.test(seq)) return seq;
+  const numericSeq = Number(seq);
+  if (!Number.isSafeInteger(numericSeq) || numericSeq < 0) throw new Error(`Invalid notification dedupe sequence: ${dedupeKey}`);
+  return numericSeq;
 }
 
 function parseTemplateVars(value: string): TemplateVars {

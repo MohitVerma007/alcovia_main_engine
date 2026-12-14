@@ -36,13 +36,13 @@ export interface EnqueueOneInput {
   recipient: string;
   templateKey: string;
   vars: TemplateVars;
-  seq: number;
+  seq: number | string;
   fallbackOf?: string;
   due: Date;
 }
 
 export interface EnqueueRoundInput {
-  seq: number;
+  seq: number | string;
   jobId?: string;
   parentTemplate?: string;
   croTemplate?: string;

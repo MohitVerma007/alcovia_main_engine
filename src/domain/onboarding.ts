@@ -1,5 +1,10 @@
 import type { Tx } from '../db/client.js';
 import type { Contacts } from '../lib/validate.js';
+import { dbNow } from '../lib/clock.js';
+import { loadConfig } from './config.js';
+import { issueToken } from './tokens.js';
+import { enqueueRound, loadStudentCtx } from './notifications/enqueue.js';
+import { scheduleJob } from './jobs/schedule.js';
 
 export type Trigger = { type: 'PAYMENT' | 'TRIAL'; key: string };
 
@@ -78,6 +83,59 @@ export async function startOnboardingTx(tx: Tx, input: StartOnboardingInput): Pr
     VALUES (${student.id}, ${eventType}, NULL, 'PARENT_FORM_PENDING', ${input.actor}, ${JSON.stringify(eventMetadata)}::jsonb)
   `;
 
-  // Stage 2 wiring happens here (task 04)
+  const config = await loadConfig(tx);
+  const now = await dbNow(tx);
+  const token = await issueToken(tx, student.id, config, now, { reason: 'initial_onboarding' });
+  const context = await loadStudentCtx(tx, student.id);
+  await enqueueRound(tx, context, config, {
+    seq: 0,
+    parentTemplate: 'PARENT_FORM_LINK',
+    croTemplate: 'CRO_NEW_STUDENT',
+    vars: { link: token.link, ttl_hours: config.tokenTtlHours, trigger: input.trigger.type },
+  });
+
+  const due = new Date(now.getTime() + config.reminderIntervalMinutes * 60_000);
+  if (config.maxReminders === 0) {
+    await scheduleJob(tx, {
+      studentId: student.id, jobType: 'CRO_ESCALATION', seq: 1, due,
+      payload: { stages: ['PARENT_FORM_PENDING'] },
+    });
+  } else {
+    await scheduleJob(tx, {
+      studentId: student.id, jobType: 'PARENT_FORM_REMINDER', seq: 1, due,
+      payload: {},
+    });
+  }
   return { studentId: student.id };
+}
+
+/** Reissues the parent link as an explicit admin override without changing the student's stage. */
+export async function resendParentLink(tx: Tx, studentId: string, actor: string): Promise<{ link: string; sequence: string }> {
+  const [student] = await tx<{ id: string; status: string }[]>`
+    SELECT id, status FROM students WHERE id = ${studentId} FOR UPDATE
+  `;
+  if (!student) throw new Error(`Student not found: ${studentId}`);
+  if (student.status !== 'PARENT_FORM_PENDING') {
+    throw new Error(`Parent link can only be resent while PARENT_FORM_PENDING (current: ${student.status})`);
+  }
+
+  const [previous] = await tx<{ count: number }[]>`
+    SELECT count(*)::int AS count FROM onboarding_events
+     WHERE student_id = ${studentId} AND event_type = 'MANUAL_RESEND'
+  `;
+  const sequence = `resend-${previous?.count ?? 0}`;
+  const config = await loadConfig(tx);
+  const now = await dbNow(tx);
+  const token = await issueToken(tx, studentId, config, now, { reason: 'manual_resend' });
+  const context = await loadStudentCtx(tx, studentId);
+  await enqueueRound(tx, context, config, {
+    seq: sequence,
+    parentTemplate: 'PARENT_FORM_LINK',
+    vars: { link: token.link, ttl_hours: config.tokenTtlHours },
+  });
+  await tx`
+    INSERT INTO onboarding_events (student_id, event_type, from_status, to_status, actor, metadata)
+    VALUES (${studentId}, 'MANUAL_RESEND', ${student.status}, ${student.status}, ${actor}, ${tx.json({ sequence })})
+  `;
+  return { link: token.link, sequence };
 }
