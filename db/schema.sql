@@ -261,6 +261,7 @@ CREATE TABLE questions (
 
 CREATE TABLE student_answers (
   id           UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  answer_order BIGSERIAL NOT NULL UNIQUE,
   student_id   UUID NOT NULL REFERENCES students(id),
   question_id  UUID NOT NULL REFERENCES questions(id),
   answer       JSONB NOT NULL,

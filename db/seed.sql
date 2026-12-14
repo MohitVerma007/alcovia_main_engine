@@ -12,6 +12,48 @@ INSERT INTO automation_configs (key, value) VALUES
  ('stage6',                    '{"study_log_nudge_student_at":"18:00","study_log_nudge_parent_after_hours":4,"inactivity_days":3}')
 ON CONFLICT (key) DO NOTHING;
 
+-- Stage 5 demo decision tree. Rules choose the next question; fact gates prevent contradictions.
+INSERT INTO questions (key, text, answer_type, options, is_start, priority, show_if, sets_facts, next_rules, content_blocks)
+VALUES
+ ('preparing_for_exam', 'Are you preparing for an exam?', 'SINGLE_CHOICE',
+  '[{"value":"yes","label":"Yes"},{"value":"no","label":"No"}]', TRUE, 10, '{}',
+  '{"yes":{"exam_prep":true},"no":{"exam_prep":false}}',
+  '[{"when":{"fact":"exam_prep","op":"eq","value":true},"next":"exam_name"},{"when":{"fact":"exam_prep","op":"eq","value":false},"next":"interest_area"}]',
+  '[{"id":"exam-welcome","text":"We will tailor your plan to your exam goal.","show_if":{"fact":"exam_prep","op":"eq","value":true}}]'),
+ ('exam_name', 'Which exam are you preparing for?', 'TEXT', '[]', FALSE, 20,
+  '{"fact":"exam_prep","op":"eq","value":true}', '{}', '[{"default":"exam_target_year"}]',
+  '[{"id":"exam-tips","text":"We will include focused exam practice.","show_if":{"fact":"exam_prep","op":"eq","value":true}}]'),
+ ('exam_target_year', 'What year is your exam?', 'NUMBER', '[]', FALSE, 30,
+  '{"fact":"exam_prep","op":"eq","value":true}', '{}', '[{"default":"interest_area"}]', '[]'),
+ ('interest_area', 'Which area interests you most?', 'SINGLE_CHOICE',
+  '[{"value":"business","label":"Business"},{"value":"art","label":"Art"},{"value":"sports","label":"Sports"},{"value":"tech","label":"Technology"}]', FALSE, 40, '{}',
+  '{"business":{"interest":"business"},"art":{"interest":"art"},"sports":{"interest":"sports"},"tech":{"interest":"tech"}}',
+  '[{"when":{"fact":"interest","op":"eq","value":"business"},"next":"business_stage"},{"default":"daily_study_hours"}]',
+  '[{"id":"no-exam-pressure","text":"There is no exam pressure; we will focus on what interests you.","show_if":{"fact":"exam_prep","op":"eq","value":false}}]'),
+ ('business_stage', 'What stage are you at with your business idea?', 'SINGLE_CHOICE',
+  '[{"value":"exploring","label":"Exploring"},{"value":"building","label":"Building"},{"value":"launched","label":"Already launched"}]', FALSE, 50,
+  '{"fact":"interest","op":"eq","value":"business"}',
+  '{"exploring":{"business_stage":"exploring"},"building":{"business_stage":"building"},"launched":{"business_stage":"launched"}}',
+  '[{"default":"daily_study_hours"}]',
+  '[{"id":"business-tips","text":"We will include practical business examples.","show_if":{"fact":"interest","op":"eq","value":"business"}}]'),
+ ('daily_study_hours', 'How many hours can you study on a typical day?', 'NUMBER', '[]', FALSE, 60, '{}', '{}',
+  '[{"default":"learning_style"}]', '[]'),
+ ('learning_style', 'How do you like to learn?', 'SINGLE_CHOICE',
+  '[{"value":"visual","label":"Visual explanations"},{"value":"practice","label":"Practice questions"},{"value":"discussion","label":"Discussion"}]', FALSE, 70, '{}',
+  '{"visual":{"learning_style":"visual"},"practice":{"learning_style":"practice"},"discussion":{"learning_style":"discussion"}}',
+  '[{"default":"goals"}]', '[]'),
+ ('goals', 'What would you like to achieve?', 'TEXT', '[]', FALSE, 80, '{}', '{}', '[]', '[]')
+ON CONFLICT (key) DO UPDATE SET
+  text = EXCLUDED.text, answer_type = EXCLUDED.answer_type, options = EXCLUDED.options,
+  is_start = EXCLUDED.is_start, priority = EXCLUDED.priority, show_if = EXCLUDED.show_if,
+  sets_facts = EXCLUDED.sets_facts, next_rules = EXCLUDED.next_rules,
+  content_blocks = EXCLUDED.content_blocks, active = TRUE, version = questions.version + 1,
+  updated_at = virtual_now();
+
+INSERT INTO automation_configs (key, value) VALUES
+ ('onboarding_summary_blocks', '[{"id":"exam-summary","text":"Your plan will include exam preparation.","show_if":{"fact":"exam_prep","op":"eq","value":true}},{"id":"business-summary","text":"Your plan will include business examples.","show_if":{"fact":"interest","op":"eq","value":"business"}},{"id":"no-exam-summary","text":"Your plan is focused on your interests, without exam pressure.","show_if":{"fact":"exam_prep","op":"eq","value":false}}]')
+ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = virtual_now();
+
 -- One body per template, copied to all three channels (admin can edit each channel later). Subject is used by EMAIL only.
 INSERT INTO message_templates (key, channel, subject, body)
 SELECT t.key, ch.channel, t.subject, t.body

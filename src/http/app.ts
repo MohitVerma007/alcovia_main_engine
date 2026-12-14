@@ -15,7 +15,7 @@ function appKeyMatches(request: FastifyRequest): boolean {
   return expectedBytes.length === givenBytes.length && timingSafeEqual(expectedBytes, givenBytes);
 }
 
-async function authorize(request: FastifyRequest, reply: FastifyReply): Promise<boolean> {
+export async function authorizeAppRequest(request: FastifyRequest, reply: FastifyReply): Promise<boolean> {
   if (appKeyMatches(request)) return true;
   await reply.code(401).send({ error: 'unauthorized' });
   return false;
@@ -23,7 +23,7 @@ async function authorize(request: FastifyRequest, reply: FastifyReply): Promise<
 
 export function registerAppRoutes(app: FastifyInstance): void {
   app.post('/api/app/ping', async (request, reply) => {
-    if (!await authorize(request, reply)) return;
+    if (!await authorizeAppRequest(request, reply)) return;
     const parsed = appEventBody.safeParse(request.body);
     if (!parsed.success) return reply.code(400).send({ error: 'invalid app event', issues: parsed.error.issues });
     try {
@@ -38,7 +38,7 @@ export function registerAppRoutes(app: FastifyInstance): void {
   });
 
   app.post('/api/app/first-login', async (request, reply) => {
-    if (!await authorize(request, reply)) return;
+    if (!await authorizeAppRequest(request, reply)) return;
     const parsed = appEventBody.safeParse(request.body);
     if (!parsed.success) return reply.code(400).send({ error: 'invalid app event', issues: parsed.error.issues });
     try {

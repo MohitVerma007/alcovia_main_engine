@@ -7,6 +7,10 @@ export function computeFacts(answers: readonly DecisionAnswer[], questionsById: 
   for (const answer of answers) {
     const question = getQuestion(questionsById, answer.question_key);
     if (!question) continue;
+    if (answer.facts_set) {
+      Object.assign(facts, answer.facts_set);
+      continue;
+    }
     const mappings = question.sets_facts ?? {};
     const values = question.answer_type === 'MULTI_CHOICE'
       ? Array.isArray(answer.answer) ? answer.answer : []

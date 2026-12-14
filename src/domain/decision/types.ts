@@ -41,6 +41,7 @@ export interface DecisionQuestion {
 export interface DecisionAnswer {
   question_key: string;
   answer: unknown;
+  facts_set?: Facts;
 }
 
 export type QuestionLookup = ReadonlyMap<string, DecisionQuestion> | Readonly<Record<string, DecisionQuestion>>;
