@@ -91,8 +91,13 @@ function mapStoredValue(key: ConfigKey, value: unknown): unknown {
 
 function parseJsonNumericStrings(value: unknown): unknown {
   if (Array.isArray(value)) return value.map(parseJsonNumericStrings);
-  if (typeof value === 'string' && /^[+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?$/i.test(value)) {
-    return Number(value);
+  if (typeof value === 'string') {
+    if (/^[+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?$/i.test(value)) return Number(value);
+    try {
+      return parseJsonNumericStrings(JSON.parse(value));
+    } catch {
+      return value;
+    }
   }
   if (typeof value === 'object' && value !== null) {
     return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, parseJsonNumericStrings(item)]));
@@ -135,6 +140,6 @@ export async function saveConfigKey(q: ConfigQuery, key: string, value: unknown,
   const parsedValue = dbValueSchemas[configKey].parse(value);
   const dbValue = toDbValue(configKey, parsedValue);
   await q`INSERT INTO automation_configs (key, value, updated_by)
-          VALUES (${configKey}, ${JSON.stringify(dbValue)}::jsonb, ${adminId ?? null})
+          VALUES (${configKey}, ${q.json(dbValue as Parameters<Tx['json']>[0])}, ${adminId ?? null})
           ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_by = EXCLUDED.updated_by, updated_at = now()`;
 }

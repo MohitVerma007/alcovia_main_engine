@@ -1,12 +1,13 @@
 import { randomUUID } from 'node:crypto';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { DateTime } from 'luxon';
 import { getDb, withTx } from '../src/db/client.js';
-import { loadConfig } from '../src/domain/config.js';
+import { loadConfig, saveConfigKey, type Config } from '../src/domain/config.js';
 import { deliverDue, deliverOne } from '../src/domain/notifications/deliver.js';
 import { enqueueOne, enqueueRound, loadStudentCtx } from '../src/domain/notifications/enqueue.js';
 import { loadTemplate, MissingTemplate, MissingTemplateVariable, render, renderTemplate } from '../src/domain/notifications/render.js';
-import { dbNow, setClockTo } from '../src/lib/clock.js';
+import { advanceClock, dbNow, setClockTo } from '../src/lib/clock.js';
+import * as mockProvider from '../src/providers/mock.js';
 
 const db = getDb();
 const sampleVars = {
@@ -44,6 +45,10 @@ async function enqueueParentLink(studentId: string, seq = 1): Promise<string | n
     seq,
     due: await dbNow(tx),
   }));
+}
+
+async function setMockModes(modes: Config['mockProvider']): Promise<void> {
+  await saveConfigKey(getDb(), 'mock_provider', modes);
 }
 
 describe('notification templates', () => {
@@ -198,5 +203,169 @@ describe('happy path delivery', () => {
     const rows = await db<{ status: string; attempts: number }[]>`SELECT status, attempts FROM notifications WHERE student_id = ${studentId}`;
     expect(rows).toHaveLength(4);
     expect(rows.every((row) => row.status === 'DELIVERED' && row.attempts === 1)).toBe(true);
+  });
+});
+
+describe('delivery failures, retries, fallback, and attention', () => {
+  it('retries temporary WhatsApp failures on the 1/5/30-minute schedule, then falls back to delivered SMS', async () => {
+    const studentId = await studentFixture();
+    await setClockTo(getDb(), DateTime.fromISO('2026-12-14T10:00:00', { zone: 'Asia/Kolkata' }).toJSDate());
+    const modes = (await loadConfig(getDb())).mockProvider;
+    await setMockModes({ ...modes, WHATSAPP: 'temp_fail', SMS: 'ok' });
+    const originalId = await enqueueParentLink(studentId);
+
+    for (const attempt of [
+      { number: 1, advance: 0, next: '2026-12-14 10:01' },
+      { number: 2, advance: 1, next: '2026-12-14 10:06' },
+      { number: 3, advance: 5, next: '2026-12-14 10:36' },
+    ]) {
+      if (attempt.advance > 0) await advanceClock(getDb(), attempt.advance);
+      expect(await deliverOne(getDb())).toBe('processed');
+      const [row] = await db<{ status: string; attempts: number; next_attempt_at: Date; error_code: string }[]>`
+        SELECT status, attempts, next_attempt_at, error_code FROM notifications WHERE id = ${originalId}
+      `;
+      expect(row).toMatchObject({ status: 'PENDING', attempts: attempt.number, error_code: 'MOCK_TEMPORARY_FAILURE' });
+      expect(DateTime.fromJSDate(row!.next_attempt_at, { zone: 'Asia/Kolkata' }).toFormat('yyyy-MM-dd HH:mm')).toBe(attempt.next);
+    }
+
+    await advanceClock(getDb(), 30);
+    expect(await deliverOne(getDb())).toBe('processed');
+    const [failed] = await db<{ status: string; attempts: number; failed_at: Date }[]>`
+      SELECT status, attempts, failed_at FROM notifications WHERE id = ${originalId}
+    `;
+    expect(failed).toMatchObject({ status: 'FAILED', attempts: 4 });
+    expect(failed?.failed_at).toBeInstanceOf(Date);
+    const [fallback] = await db<{ id: string; channel: string; status: string; fallback_of: string; dedupe_key: string }[]>`
+      SELECT id, channel, status, fallback_of, dedupe_key FROM notifications WHERE fallback_of = ${originalId}
+    `;
+    expect(fallback).toMatchObject({
+      channel: 'SMS', status: 'PENDING', fallback_of: originalId,
+      dedupe_key: `${studentId}:PARENT_FORM_LINK:1:PARENT:SMS`,
+    });
+    if (!fallback) throw new Error('Expected SMS fallback row');
+    expect(await deliverOne(getDb())).toBe('processed');
+    const [deliveredFallback] = await db<{ status: string; attempts: number }[]>`
+      SELECT status, attempts FROM notifications WHERE id = ${fallback.id}
+    `;
+    expect(deliveredFallback).toEqual({ status: 'DELIVERED', attempts: 1 });
+  });
+
+  it('pushes a retry backoff that reaches 20:00 IST to the next 08:00', async () => {
+    const studentId = await studentFixture();
+    await setClockTo(getDb(), DateTime.fromISO('2026-12-14T19:56:00', { zone: 'Asia/Kolkata' }).toJSDate());
+    const modes = (await loadConfig(getDb())).mockProvider;
+    await setMockModes({ ...modes, WHATSAPP: 'temp_fail' });
+    await saveConfigKey(getDb(), 'retry', { max_attempts: 3, backoff_minutes: [5, 5, 30] });
+    const id = await enqueueParentLink(studentId);
+    await advanceClock(getDb(), 1);
+    await deliverOne(getDb());
+    const [row] = await db<{ status: string; attempts: number; next_attempt_at: Date }[]>`
+      SELECT status, attempts, next_attempt_at FROM notifications WHERE id = ${id}
+    `;
+    expect(row).toMatchObject({ status: 'PENDING', attempts: 1 });
+    expect(DateTime.fromJSDate(row!.next_attempt_at, { zone: 'Asia/Kolkata' }).toFormat('yyyy-MM-dd HH:mm')).toBe('2026-12-15 08:00');
+  });
+
+  it('moves an unavailable WhatsApp delivery immediately to an SMS fallback', async () => {
+    const studentId = await studentFixture();
+    await setClockTo(getDb(), DateTime.fromISO('2026-12-14T10:00:00', { zone: 'Asia/Kolkata' }).toJSDate());
+    const modes = (await loadConfig(getDb())).mockProvider;
+    await setMockModes({ ...modes, WHATSAPP: 'unavailable', SMS: 'ok' });
+    const originalId = await enqueueParentLink(studentId);
+    expect(await deliverOne(getDb())).toBe('processed');
+    const [original] = await db<{ status: string; attempts: number }[]>`SELECT status, attempts FROM notifications WHERE id = ${originalId}`;
+    const [fallback] = await db<{ id: string; channel: string; status: string; fallback_of: string }[]>`
+      SELECT id, channel, status, fallback_of FROM notifications WHERE fallback_of = ${originalId}
+    `;
+    expect(original).toEqual({ status: 'FAILED', attempts: 1 });
+    expect(fallback).toMatchObject({ channel: 'SMS', status: 'PENDING', fallback_of: originalId });
+    if (!fallback) throw new Error('Expected SMS fallback row');
+    await deliverOne(getDb());
+    const [delivered] = await db<{ status: string }[]>`SELECT status FROM notifications WHERE id = ${fallback.id}`;
+    expect(delivered?.status).toBe('DELIVERED');
+  });
+
+  it('marks DELIVERY_FAILED after both phone channels fail and lists failures in the attention view', async () => {
+    const studentId = await studentFixture();
+    await setClockTo(getDb(), DateTime.fromISO('2026-12-14T10:00:00', { zone: 'Asia/Kolkata' }).toJSDate());
+    const modes = (await loadConfig(getDb())).mockProvider;
+    await setMockModes({ ...modes, WHATSAPP: 'unavailable', SMS: 'unavailable' });
+    const firstId = await enqueueParentLink(studentId);
+    await deliverOne(getDb());
+    await deliverOne(getDb());
+    const [student] = await db<{ needs_attention: boolean; attention_reason: string }[]>`
+      SELECT needs_attention, attention_reason FROM students WHERE id = ${studentId}
+    `;
+    expect(student).toEqual({ needs_attention: true, attention_reason: 'DELIVERY_FAILED' });
+    const attentionRows = await db<{ source: string; reason: string; notification_id: string | null }[]>`
+      SELECT source, reason, notification_id FROM v_needs_attention WHERE student_id = ${studentId}
+    `;
+    expect(attentionRows).toContainEqual({ source: 'NOTIFICATION', reason: 'FAILED', notification_id: firstId });
+    expect(attentionRows).toContainEqual({ source: 'STUDENT_FLAG', reason: 'DELIVERY_FAILED', notification_id: null });
+  });
+
+  it('does not retry or fall back on an invalid phone number and marks INVALID_CONTACT', async () => {
+    const studentId = await studentFixture();
+    await setClockTo(getDb(), DateTime.fromISO('2026-12-14T10:00:00', { zone: 'Asia/Kolkata' }).toJSDate());
+    const modes = (await loadConfig(getDb())).mockProvider;
+    await setMockModes({ ...modes, WHATSAPP: 'invalid' });
+    const id = await enqueueParentLink(studentId);
+    await deliverOne(getDb());
+    const [row] = await db<{ status: string; attempts: number; error_code: string }[]>`
+      SELECT status, attempts, error_code FROM notifications WHERE id = ${id}
+    `;
+    const [student] = await db<{ needs_attention: boolean; attention_reason: string }[]>`
+      SELECT needs_attention, attention_reason FROM students WHERE id = ${studentId}
+    `;
+    const fallbacks = await db<{ count: number }[]>`SELECT count(*)::int AS count FROM notifications WHERE fallback_of = ${id}`;
+    expect(row).toEqual({ status: 'INVALID_NUMBER', attempts: 1, error_code: 'MOCK_INVALID_NUMBER' });
+    expect(student).toEqual({ needs_attention: true, attention_reason: 'INVALID_CONTACT' });
+    expect(fallbacks[0]?.count).toBe(0);
+  });
+
+  it('marks email bounce INVALID_CONTACT while delivering WhatsApp copies and other recipients', async () => {
+    const studentId = await studentFixture();
+    await setClockTo(getDb(), DateTime.fromISO('2026-12-14T10:00:00', { zone: 'Asia/Kolkata' }).toJSDate());
+    const modes = (await loadConfig(getDb())).mockProvider;
+    await setMockModes({ ...modes, EMAIL: 'bounce', WHATSAPP: 'ok' });
+    await withTx(async (tx) => {
+      const context = await loadStudentCtx(tx, studentId);
+      await enqueueRound(tx, context, await loadConfig(tx), {
+        seq: 1, parentTemplate: 'PARENT_FORM_LINK', croTemplate: 'CRO_NEW_STUDENT', vars: sampleVars,
+      });
+    });
+    await deliverDue(getDb());
+    const rows = await db<{ recipient_role: string; channel: string; status: string }[]>`
+      SELECT recipient_role, channel, status FROM notifications WHERE student_id = ${studentId}
+    `;
+    expect(rows.filter((row) => row.channel === 'EMAIL').every((row) => row.status === 'BOUNCED')).toBe(true);
+    expect(rows.filter((row) => row.channel === 'WHATSAPP').every((row) => row.status === 'DELIVERED')).toBe(true);
+    expect(rows.filter((row) => row.recipient_role === 'CRO' && row.channel === 'EMAIL')[0]?.status).toBe('BOUNCED');
+    const [student] = await db<{ needs_attention: boolean; attention_reason: string }[]>`
+      SELECT needs_attention, attention_reason FROM students WHERE id = ${studentId}
+    `;
+    expect(student).toEqual({ needs_attention: true, attention_reason: 'INVALID_CONTACT' });
+    const attentionRows = await db<{ source: string; reason: string }[]>`SELECT source, reason FROM v_needs_attention WHERE student_id = ${studentId}`;
+    expect(attentionRows.filter((row) => row.source === 'NOTIFICATION' && row.reason === 'BOUNCED')).toHaveLength(2);
+  });
+
+  it('rolls back outbox state if the process stops after the provider call', async () => {
+    const studentId = await studentFixture();
+    await setClockTo(getDb(), DateTime.fromISO('2026-12-14T10:00:00', { zone: 'Asia/Kolkata' }).toJSDate());
+    const id = await enqueueParentLink(studentId);
+    const originalSend = mockProvider.sendViaProvider;
+    const spy = vi.spyOn(mockProvider, 'sendViaProvider').mockImplementationOnce(async (...args) => {
+      await originalSend(...args);
+      throw new Error('simulated process failure after provider call');
+    });
+    await expect(deliverOne(getDb())).rejects.toThrow('simulated process failure');
+    spy.mockRestore();
+    const [rolledBack] = await db<{ status: string; attempts: number; provider_message_id: string | null }[]>`
+      SELECT status, attempts, provider_message_id FROM notifications WHERE id = ${id}
+    `;
+    expect(rolledBack).toEqual({ status: 'PENDING', attempts: 0, provider_message_id: null });
+    expect(await deliverOne(getDb())).toBe('processed');
+    const [delivered] = await db<{ status: string; attempts: number }[]>`SELECT status, attempts FROM notifications WHERE id = ${id}`;
+    expect(delivered).toEqual({ status: 'DELIVERED', attempts: 1 });
   });
 });

@@ -84,7 +84,7 @@ export async function enqueueOne(tx: Tx, input: EnqueueOneInput): Promise<string
       subject, body, vars, status, max_attempts, next_attempt_at, fallback_of, dedupe_key
     ) VALUES (
       ${input.studentId}, ${input.jobId ?? null}, ${input.role}, ${input.channel}, ${input.recipient}, ${input.templateKey},
-      ${rendered.subject}, ${rendered.body}, ${JSON.stringify(input.vars)}::jsonb, 'PENDING',
+      ${rendered.subject}, ${rendered.body}, ${tx.json(input.vars as Parameters<Tx['json']>[0])}, 'PENDING',
       ${cfg.retry.maxAttempts}, ${sendAt}, ${input.fallbackOf ?? null}, ${dedupeKey}
     )
     ON CONFLICT (dedupe_key) DO NOTHING
