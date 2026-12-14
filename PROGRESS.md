@@ -7,7 +7,7 @@ Update this file at the end of every phase. It is the only memory between sessio
 - [x] Task 01 B: clock, quiet hours, config service
 - [x] Task 02 A: state machine + startOnboarding
 - [x] Task 02 B: payment webhook + admin trial endpoint
-- [ ] Task 03 A: templates, enqueue, mock providers, happy-path delivery
+- [x] Task 03 A: templates, enqueue, mock providers, happy-path delivery
 - [ ] Task 03 B: retry, fallback, error classes, guards, attention
 - [ ] Task 04 A: secure tokens + parent page
 - [ ] Task 04 B: Stage 2 wiring + resend
@@ -37,12 +37,15 @@ Update this file at the end of every phase. It is the only memory between sessio
 - 2026-12-14, Task 02 A: Trigger uniqueness conflicts throw inside the caller transaction, ensuring the parent inserted before the student is rolled back with the duplicate.
 - 2026-12-14, Task 02 B: Verify payment HMAC over the parser-captured raw body; keep payment event insertion, onboarding, and event linkage in one transaction. A savepoint rolls back a duplicate payment's parent insert while retaining the audit payment event.
 - 2026-12-14, Task 02 B: Trial submissions share `startOnboardingTx`; the normalized student and parent identity yields a SHA-256 fallback idempotency key when the request supplies none.
+- 2026-12-14, Task 03 A: Notification rows are rendered and inserted atomically before delivery; only a successfully locked due row calls a provider, and its delivered state is committed in that same transaction.
+- 2026-12-14, Task 03 A: Mock provider modes use the Task 03 vocabulary (`ok`, `temp_fail`, `unavailable`, `invalid`, `bounce`) with `invalid` limited to phone channels and `bounce` to email.
 
 ## Deviations from task files
 - Task 01 A: `npm test` could not complete its Postgres-backed checks because no server is listening on localhost:5432 and Docker Desktop's daemon is unavailable. `npm run typecheck` passes.
 - Task 01 B: Added `src/lib/clock.ts`, `src/lib/time/quietHours.ts`, `src/domain/config.ts`, and tests in `tests/quiet-hours.test.ts` and `tests/clock-config.test.ts`. The initial test run was blocked by sandbox access to Postgres; a subsequent run with local DB access passed all tests.
 - Task 02 A: The prompt named `tasks/task-02-state-machine.md`, which is absent; implemented the matching Phase A specification in `tasks/task-02-stage1-trigger.md`. Added `src/domain/state.ts`, `src/domain/onboarding.ts`, `src/lib/validate.ts`, and `tests/state-onboarding.test.ts`.
 - Task 02 B: Added `src/http/stage1.ts`, `scripts/send-mock-payment.ts`, and `tests/stage1-http.test.ts`. No schema change was needed. The full app.inject suite covers signed webhooks, event and payment dedupe, rollback/retry, trial auth/idempotency, concurrent requests, and matching trigger state.
+- Task 03 A: Added `src/domain/notifications/render.ts`, `src/domain/notifications/enqueue.ts`, `src/domain/notifications/deliver.ts`, `src/providers/mock.ts`, and `tests/notifications.test.ts`. Updated `src/domain/config.ts` mock mode validation to match this task's provider contract. No schema change was needed.
 
 ## Known gaps
 - Task 01 A: start Postgres (for example with `docker compose up -d db`), then run `npm run db:reset && npm test`; no DB acceptance test result is available yet.

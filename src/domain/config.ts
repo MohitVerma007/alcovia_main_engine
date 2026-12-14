@@ -20,7 +20,11 @@ const configSchema = z.object({
   retry: z.object({ maxAttempts: z.number().int().positive(), backoffMinutes: z.array(z.number().nonnegative()) }),
   escalation: z.object({ notifyCro: z.boolean(), repeatEveryHours: z.number().positive(), maxEscalations: z.number().int().nonnegative() }),
   stuckThresholdHours: z.record(z.number().positive()),
-  mockProvider: z.record(z.enum(['ok', 'transient', 'invalid_number', 'bounced'])),
+  mockProvider: z.object({
+    WHATSAPP: z.enum(['ok', 'temp_fail', 'unavailable', 'invalid']),
+    SMS: z.enum(['ok', 'temp_fail', 'unavailable', 'invalid']),
+    EMAIL: z.enum(['ok', 'temp_fail', 'unavailable', 'bounce']),
+  }).strict(),
   stage6: z.object({ study_log_nudge_student_at: z.string(), study_log_nudge_parent_after_hours: z.number().positive(), inactivity_days: z.number().positive() }),
 });
 
@@ -73,7 +77,7 @@ const dbValueSchemas: Record<ConfigKey, z.ZodTypeAny> = {
     .transform(({ notify_cro, repeat_every_hours, max_escalations }) => ({ notifyCro: notify_cro, repeatEveryHours: repeat_every_hours, maxEscalations: max_escalations }))
     .pipe(configSchema.shape.escalation),
   stuck_threshold_hours: configSchema.shape.stuckThresholdHours,
-  mock_provider: z.record(z.enum(['ok', 'transient', 'invalid_number', 'bounced'])),
+  mock_provider: configSchema.shape.mockProvider,
   stage6: configSchema.shape.stage6,
 };
 
