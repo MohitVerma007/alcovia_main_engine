@@ -3,8 +3,10 @@ import { pathToFileURL } from 'node:url';
 import { getEnv } from '../config/env.js';
 import { closeDb, getDb } from '../db/client.js';
 import { runTick } from './tick.js';
+import { registerReminderHandlers } from '../domain/jobs/handlers/reminders.js';
 
 async function main(): Promise<void> {
+  registerReminderHandlers();
   const env = getEnv();
   const workerId = `${hostname()}:${process.pid}`;
   let stopping = false;

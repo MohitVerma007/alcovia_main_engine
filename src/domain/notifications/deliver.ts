@@ -30,6 +30,7 @@ const stageGuard: Record<string, readonly string[]> = {
   PARENT_FORM_LINK: ['PARENT_FORM_PENDING'],
   PARENT_FORM_REMINDER: ['PARENT_FORM_PENDING'],
   CRO_FORM_REMINDER: ['PARENT_FORM_PENDING'],
+  CRO_ESCALATION: ['PARENT_FORM_PENDING'],
 };
 
 export async function deliverOne(sql: Sql): Promise<DeliveryResult> {

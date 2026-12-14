@@ -12,7 +12,7 @@ Update this file at the end of every phase. It is the only memory between sessio
 - [x] Task 04 A: secure tokens + parent page
 - [x] Task 04 B: Stage 2 wiring + resend
 - [x] Task 05 A: job engine, worker, tick, clock API
-- [ ] Task 05 B: reminders, quiet-hour push, escalation
+- [x] Task 05 B: reminders, quiet-hour push, escalation
 - [ ] Task 06 A: form submit + APK
 - [ ] Task 06 B: launch ping, first login, app reminders
 - [ ] Task 07 A: decision engine (pure)
@@ -49,6 +49,8 @@ Update this file at the end of every phase. It is the only memory between sessio
 - 2026-12-14, Task 04 B: Manual resend locks the student, derives its `resend-N` sequence from prior resend events, and bypasses automation pause while the outbox still applies quiet hours; fallback delivery preserves resend sequence keys.
 - 2026-12-14, Task 05 A: Job claims use `virtual_now()` for due work and real `now()` for 2-minute leases and recovery; handler effects and lease-guarded completion share one transaction, while failure state is recorded after the handler transaction rolls back.
 - 2026-12-14, Task 05 A: `runTick` drains jobs and notifications for up to 20 rounds; the standalone worker logs each tick, waits by configured poll interval, and finishes its current tick on SIGTERM/SIGINT.
+- 2026-12-14, Task 05 B: Reminder intervals are based on handler processing time, so late or quiet-hour-shifted jobs never cause catch-up bursts; config changes apply to the next scheduled interval.
+- 2026-12-14, Task 05 B: Escalations use their payload stage allowlist, record `REMINDERS_EXHAUSTED` attention without changing stage, and schedule repeats up to the configured maximum. Escalation notifications also use a stage guard after form submission.
 
 ## Deviations from task files
 - Task 01 A: `npm test` could not complete its Postgres-backed checks because no server is listening on localhost:5432 and Docker Desktop's daemon is unavailable. `npm run typecheck` passes.
@@ -61,11 +63,10 @@ Update this file at the end of every phase. It is the only memory between sessio
 - Task 04 A deviation: Updated `src/lib/clock.ts` and `tests/clock-config.test.ts` after repeated full-suite runs exposed sub-second rounding that could place the virtual clock just before its target and make the existing notification retry test fail. The clock assertion still checks the full one-second precision bound and verifies it never starts early.
 - Task 04 B: Added `src/domain/jobs/schedule.ts`, completed Stage 2 wiring in `src/domain/onboarding.ts`, and added `resendParentLink`. Extended notification sequence typing/fallback parsing for resend dedupe keys and added `tests/task04-stage2.test.ts` for initial atomic setup, quiet-hour scheduling, webhook idempotency, rollback, resend/revocation/paused override, and zero-reminder escalation. No schema changes were needed. `npm run typecheck && npm test` passes all 72 tests.
 - Task 05 A: Added `src/domain/jobs/engine.ts`, `src/worker/tick.ts`, `src/worker/index.ts`, `src/http/worker.ts`, and `tests/jobs-engine.test.ts`; registered protected worker tick and virtual clock routes in `src/server.ts`. Tests cover virtual due time, real leases, concurrency, recovery, lease-loss rollback, retries/attention, pause/resume, authentication, and cumulative clock updates. No schema changes were needed. `npm run typecheck && npm test` passes all 80 tests.
+- Task 05 B: Added `src/domain/jobs/handlers/reminders.ts`, registered both job handlers for the HTTP app and standalone worker, and added a `CRO_ESCALATION` notification stage guard. Added `tests/stage3.test.ts` covering the demo schedule, quiet-hour push, delayed clock jumps, escalation repeats/limit, stage transition cancellation, dynamic interval changes, concurrent ticks, and lease recovery. No schema changes were needed. `npm run typecheck && npm test` passes all 86 tests.
 
 ## Known gaps
-- Task 01 A: start Postgres (for example with `docker compose up -d db`), then run `npm run db:reset && npm test`; no DB acceptance test result is available yet.
 - Task 01 A: Run `npm run db:reset && npm test` once to confirm the reset command itself from an empty database; the current full test run passed against the configured real test database.
-- Task 05 A: Stage 3 reminder and escalation job handlers are intentionally not registered yet; due jobs without a registered handler follow normal retry/failure handling until Task 05 Phase B adds those handlers.
 
 ## Schema changes made after the initial db/schema.sql
 (none yet)

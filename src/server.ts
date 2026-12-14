@@ -5,8 +5,10 @@ import { getEnv } from './config/env.js';
 import { registerStage1Routes } from './http/stage1.js';
 import { registerParentRoutes } from './http/parent.js';
 import { registerWorkerRoutes } from './http/worker.js';
+import { registerReminderHandlers } from './domain/jobs/handlers/reminders.js';
 
 export function buildApp(): FastifyInstance {
+  registerReminderHandlers();
   const app = Fastify({ logger: process.env.NODE_ENV !== 'test' });
   app.get('/healthz', async (_request, reply) => {
     try {
