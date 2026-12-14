@@ -1,0 +1,31 @@
+import Fastify, { type FastifyInstance } from 'fastify';
+import { pathToFileURL } from 'node:url';
+import { getDb } from './db/client.js';
+import { getEnv } from './config/env.js';
+
+export function buildApp(): FastifyInstance {
+  const app = Fastify({ logger: process.env.NODE_ENV !== 'test' });
+  app.get('/healthz', async (_request, reply) => {
+    try {
+      await getDb()`SELECT 1`;
+      return reply.code(200).send({ status: 'ok' });
+    } catch (error) {
+      app.log.error({ err: error }, 'Health check database query failed');
+      return reply.code(503).send({ status: 'unavailable' });
+    }
+  });
+  return app;
+}
+
+async function main(): Promise<void> {
+  const app = buildApp();
+  const env = getEnv();
+  await app.listen({ port: env.PORT, host: '0.0.0.0' });
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  main().catch((error: unknown) => {
+    console.error('Failed to start Alcovia server:', error);
+    process.exitCode = 1;
+  });
+}

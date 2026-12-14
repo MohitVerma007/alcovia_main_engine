@@ -3,7 +3,7 @@
 Update this file at the end of every phase. It is the only memory between sessions.
 
 ## Status
-- [ ] Task 01 A: scaffold, DB, test harness
+- [ ] Task 01 A: scaffold, DB, test harness (implementation complete; acceptance validation blocked because Postgres/Docker is unavailable in this environment)
 - [ ] Task 01 B: clock, quiet hours, config service
 - [ ] Task 02 A: state machine + startOnboarding
 - [ ] Task 02 B: payment webhook + admin trial endpoint
@@ -28,12 +28,14 @@ Update this file at the end of every phase. It is the only memory between sessio
 
 ## Decisions log
 (date, task, decision, why)
+- 2026-12-14, Task 01 A: Vitest only collects `tests/**/*.test.ts`; the archived Next.js reference tests use framework-specific dependencies and are not part of this project test suite.
+- 2026-12-14, Task 01 A: DB reset discovers public tables dynamically and truncates all except `system_clock`, so future data tables are included automatically.
 
 ## Deviations from task files
-(none yet)
+- Task 01 A: `npm test` could not complete its Postgres-backed checks because no server is listening on localhost:5432 and Docker Desktop's daemon is unavailable. `npm run typecheck` passes.
 
 ## Known gaps
-(none yet)
+- Task 01 A: start Postgres (for example with `docker compose up -d db`), then run `npm run db:reset && npm test`; no DB acceptance test result is available yet.
 
 ## Schema changes made after the initial db/schema.sql
 (none yet)

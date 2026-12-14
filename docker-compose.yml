@@ -1,0 +1,20 @@
+services:
+  db:
+    image: postgres:16
+    environment:
+      POSTGRES_USER: alcovia
+      POSTGRES_PASSWORD: alcovia
+      POSTGRES_DB: alcovia
+    ports:
+      - "5432:5432"
+    volumes:
+      - alcovia_pgdata:/var/lib/postgresql/data
+      - ./scripts/create-test-db.sh:/docker-entrypoint-initdb.d/01-create-test-db.sh:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U alcovia -d alcovia"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+
+volumes:
+  alcovia_pgdata:
