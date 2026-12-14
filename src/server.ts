@@ -4,6 +4,7 @@ import { getDb } from './db/client.js';
 import { getEnv } from './config/env.js';
 import { registerStage1Routes } from './http/stage1.js';
 import { registerParentRoutes } from './http/parent.js';
+import { registerWorkerRoutes } from './http/worker.js';
 
 export function buildApp(): FastifyInstance {
   const app = Fastify({ logger: process.env.NODE_ENV !== 'test' });
@@ -18,6 +19,7 @@ export function buildApp(): FastifyInstance {
   });
   registerStage1Routes(app);
   registerParentRoutes(app);
+  registerWorkerRoutes(app);
   return app;
 }
 
