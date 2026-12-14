@@ -9,7 +9,7 @@ Update this file at the end of every phase. It is the only memory between sessio
 - [x] Task 02 B: payment webhook + admin trial endpoint
 - [x] Task 03 A: templates, enqueue, mock providers, happy-path delivery
 - [x] Task 03 B: retry, fallback, error classes, guards, attention
-- [ ] Task 04 A: secure tokens + parent page
+- [x] Task 04 A: secure tokens + parent page
 - [ ] Task 04 B: Stage 2 wiring + resend
 - [ ] Task 05 A: job engine, worker, tick, clock API
 - [ ] Task 05 B: reminders, quiet-hour push, escalation
@@ -42,6 +42,9 @@ Update this file at the end of every phase. It is the only memory between sessio
 - 2026-12-14, Task 03 B: Temporary failures use the configured backoff sequence, with the last delay repeated when exhausted; every retry and fallback due time passes through quiet-hours scheduling.
 - 2026-12-14, Task 03 B: Phone fallbacks follow the remaining configured phone-channel order once per channel; invalid contacts and exhausted delivery chains record attention without changing onboarding stage.
 - 2026-12-14, Task 03 B: Store JSONB using postgres.js `json()` parameters so config objects and template vars remain JSON objects rather than JSON-encoded strings.
+- 2026-12-14, Task 04 A: Parent tokens are HMAC-SHA256 values derived from the token row UUID, while the database stores only their SHA-256 hashes; token replacement locks the student row before revoking and issuing to serialize concurrent requests.
+- 2026-12-14, Task 04 A: Parent token APIs and HTML pages expose only a valid student's first name; a small per-process per-IP limiter protects both routes without adding a plugin dependency.
+- 2026-12-14, Task 04 A: `setClockTo` rounds its offset upward to avoid placing virtual time just before its requested timestamp; this fixed an intermittent existing retry timing failure while keeping the clock within one second of target.
 
 ## Deviations from task files
 - Task 01 A: `npm test` could not complete its Postgres-backed checks because no server is listening on localhost:5432 and Docker Desktop's daemon is unavailable. `npm run typecheck` passes.
@@ -50,6 +53,8 @@ Update this file at the end of every phase. It is the only memory between sessio
 - Task 02 B: Added `src/http/stage1.ts`, `scripts/send-mock-payment.ts`, and `tests/stage1-http.test.ts`. No schema change was needed. The full app.inject suite covers signed webhooks, event and payment dedupe, rollback/retry, trial auth/idempotency, concurrent requests, and matching trigger state.
 - Task 03 A: Added `src/domain/notifications/render.ts`, `src/domain/notifications/enqueue.ts`, `src/domain/notifications/deliver.ts`, `src/providers/mock.ts`, and `tests/notifications.test.ts`. Updated `src/domain/config.ts` mock mode validation to match this task's provider contract. No schema change was needed.
 - Task 03 B: Added `src/domain/attention.ts` and expanded `tests/notifications.test.ts` for retry/backoff, quiet-hour push, channel fallback, invalid contacts, bounce, attention view, independent recipients, CRO failure, and transaction rollback after a provider call. Updated delivery/config JSON handling. No schema change was needed; `npm run typecheck && npm test` passes all 60 tests.
+- Task 04 A: Added `src/domain/tokens.ts`, `src/http/parent.ts`, and `tests/tokens-parent.test.ts`; registered the parent routes in `src/server.ts`. Added HMAC token derivation, hash-only storage, reuse/renewal, lifecycle lookup, atomic consume, per-student serialization, API/page responses, and rate limiting. No schema change was needed. `npm run typecheck && npm test` passes all 66 tests.
+- Task 04 A deviation: Updated `src/lib/clock.ts` and `tests/clock-config.test.ts` after repeated full-suite runs exposed sub-second rounding that could place the virtual clock just before its target and make the existing notification retry test fail. The clock assertion still checks the full one-second precision bound and verifies it never starts early.
 
 ## Known gaps
 - Task 01 A: start Postgres (for example with `docker compose up -d db`), then run `npm run db:reset && npm test`; no DB acceptance test result is available yet.

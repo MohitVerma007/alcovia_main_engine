@@ -22,7 +22,7 @@ export async function advanceClock(q: ClockQuery, minutes: number): Promise<void
 export async function setClockTo(q: ClockQuery, date: Date): Promise<void> {
   if (!Number.isFinite(date.getTime())) throw new TypeError('Clock target must be a valid Date');
   await q`UPDATE system_clock
-          SET offset_seconds = round(extract(epoch FROM (${date}::timestamptz - now())))::bigint,
+          SET offset_seconds = ceil(extract(epoch FROM (${date}::timestamptz - now())))::bigint,
               updated_at = now()
           WHERE id = 1`;
 }

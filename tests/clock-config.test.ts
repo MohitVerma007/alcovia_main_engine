@@ -9,7 +9,9 @@ describe('virtual clock', () => {
     const target = DateTime.fromISO('2026-12-14T10:00:00', { zone: 'Asia/Kolkata' }).toJSDate();
     await withTx(async (tx) => {
       await setClockTo(tx, target);
-      expect(Math.abs((await dbNow(tx)).getTime() - target.getTime())).toBeLessThanOrEqual(1000);
+      const setTime = (await dbNow(tx)).getTime();
+      expect(setTime).toBeGreaterThanOrEqual(target.getTime());
+      expect(setTime - target.getTime()).toBeLessThan(1000);
       const start = await dbNow(tx);
       await advanceClock(tx, 240);
       expect((await dbNow(tx)).getTime() - start.getTime()).toBe(4 * 60 * 60 * 1000);
