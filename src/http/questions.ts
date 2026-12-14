@@ -62,6 +62,7 @@ function asJson(value: unknown): Parameters<Tx['json']>[0] {
 }
 
 async function authorizeAdmin(request: FastifyRequest, reply: FastifyReply): Promise<boolean> {
+  if (request.adminUser || request.adminAuthType === 'api_key') return true;
   const header = request.headers.authorization;
   const given = typeof header === 'string' && header.startsWith('Bearer ') ? header.slice(7) : '';
   if (given && secureEqual(given, getEnv().ADMIN_API_KEY)) return true;

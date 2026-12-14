@@ -17,7 +17,7 @@ Update this file at the end of every phase. It is the only memory between sessio
 - [x] Task 06 B: launch ping, first login, app reminders
 - [x] Task 07 A: decision engine (pure)
 - [x] Task 07 B: question APIs, sample tree, graph validation
-- [ ] Task 08 A: admin auth, pipeline, student detail
+- [x] Task 08 A: admin auth, pipeline, student detail
 - [ ] Task 08 B: needs attention, outbox, timeline
 - [ ] Task 09 A: controls (trial, pause/resume, resend, clock, tick, mock toggles, simulators)
 - [ ] Task 09 B: config, template and question editors
@@ -58,6 +58,8 @@ Update this file at the end of every phase. It is the only memory between sessio
 - 2026-12-15, Task 07 A: Kept routing and fact evaluation pure and deterministic; conditions fail closed on missing facts, rule targets are filtered through `show_if`, and optional text personalization can only replace text at existing block positions.
 - 2026-12-15, Task 07 B: Store each answer's fact snapshot and monotonic answer order so question edits do not rewrite prior facts and later answers consistently override earlier ones. App answers lock the student for concurrency-safe idempotency; completing the tree transitions and timestamps onboarding in the same transaction.
 - 2026-12-15, Task 07 B: Admin tree replacement deactivates omitted questions instead of deleting them, preserving foreign-key history and saved answer facts while making the new active tree available immediately.
+- 2026-12-15, Task 08 A: Admin sessions use per-user scrypt hashes, signed 12-hour HMAC cookies, constant-time comparisons, and double-submit CSRF. Cookie-backed writes validate CSRF after Fastify parses the request body; API-key bearer access remains available for automation.
+- 2026-12-15, Task 08 A: Pipeline stage duration comes from `virtual_now()` and default ordering uses oldest `status_changed_at`; admin-rendered data passes through a shared HTML escape helper. A reusable stage/event invariant helper is available to later integration tests.
 
 ## Deviations from task files
 - Task 01 A: `npm test` could not complete its Postgres-backed checks because no server is listening on localhost:5432 and Docker Desktop's daemon is unavailable. `npm run typecheck` passes.
@@ -79,9 +81,13 @@ Update this file at the end of every phase. It is the only memory between sessio
 - Task 07 B: Added the 8-question exam/interests sample tree and fact-gated summary blocks to `db/seed.sql`; added ordered answer snapshots (`answer_order`) to `student_answers`; added persistence helpers and authenticated `/api/app/questions/next`, `/api/app/questions/answer`, and bearer-protected `/api/admin/questions` GET/PUT routes. Tests in `tests/task07-questions-api.test.ts` cover all branch combinations, completion events, contradictory question rejection, identical-answer concurrency, mid-flow admin edits with persisted facts, validation, and stage guards. Rebuilt the database. `npm run typecheck && npm test` passes all 132 tests.
 - Task 07 B deviation: Full-tree PUT deactivates omitted rows rather than deleting them, retaining prior answer references while replacing the active tree.
 
+- Task 08 A: Added `scripts/create-admin.ts`, shared auth/session utilities in `src/admin/auth.ts`, admin login/logout and path protection in `src/http/admin-auth.ts`, pipeline and student detail routes in `src/http/admin.ts`, and a shared server-rendered layout in `src/admin-ui/html.ts`. Existing admin and worker APIs accept cookie sessions with CSRF or the previous bearer API key. Added `tests/helpers/assert-stage.ts` and `tests/admin-phase-a.test.ts` for session, wrong password, tampering, CSRF, login rate limiting, pipeline clock/filter/search/pagination/escaping, detail data and stage/event consistency. No schema changes were needed. `npm run typecheck && npm test` passes all 136 tests.
+- Task 08 A deviation: Page queries and route rendering are kept together in `src/http/admin.ts`, with shared escaping and layout in `src/admin-ui/html.ts`; this avoids a second rendering dependency while using server-rendered HTML.
+
 ## Known gaps
 - Task 01 A: Run `npm run db:reset && npm test` once to confirm the reset command itself from an empty database; the current full test run passed against the configured real test database.
 
 ## Schema changes made after the initial db/schema.sql
 - Task 07 A: Added `questions.content_blocks JSONB NOT NULL DEFAULT '[]'::jsonb` for fact-gated content shown with questions.
 - Task 07 B: Added `student_answers.answer_order BIGSERIAL NOT NULL UNIQUE` to preserve answer order when multiple virtual-clock writes share the same timestamp.
+- Task 08 A: No schema changes.

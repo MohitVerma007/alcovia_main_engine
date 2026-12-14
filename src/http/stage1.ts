@@ -121,10 +121,12 @@ export function registerStage1Routes(app: FastifyInstance): void {
   });
 
   app.post('/api/admin/trials', async (request, reply) => {
-    const env = getEnv();
-    const authorization = request.headers.authorization ?? '';
-    const match = /^Bearer\s+(.+)$/i.exec(authorization);
-    if (!match || !safeEqual(match[1]!, env.ADMIN_API_KEY)) return reply.code(401).send({ error: 'unauthorized' });
+    if (!request.adminUser && request.adminAuthType !== 'api_key') {
+      const env = getEnv();
+      const authorization = request.headers.authorization ?? '';
+      const match = /^Bearer\s+(.+)$/i.exec(authorization);
+      if (!match || !safeEqual(match[1]!, env.ADMIN_API_KEY)) return reply.code(401).send({ error: 'unauthorized' });
+    }
 
     const parsed = trialBodySchema.safeParse(request.body);
     if (!parsed.success) return reply.code(400).send({ error: 'invalid request', issues: parsed.error.issues });

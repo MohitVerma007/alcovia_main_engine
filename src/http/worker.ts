@@ -19,6 +19,7 @@ function constantTimeEqual(left: string, right: string): boolean {
 }
 
 async function requireAdmin(request: FastifyRequest, reply: FastifyReply): Promise<boolean> {
+  if (request.adminUser || request.adminAuthType === 'api_key') return true;
   const authorization = request.headers.authorization ?? '';
   const match = /^Bearer\s+(.+)$/i.exec(authorization);
   if (match && constantTimeEqual(match[1]!, getEnv().ADMIN_API_KEY)) return true;

@@ -8,10 +8,13 @@ import { registerWorkerRoutes } from './http/worker.js';
 import { registerReminderHandlers } from './domain/jobs/handlers/reminders.js';
 import { registerAppRoutes } from './http/app.js';
 import { registerQuestionRoutes } from './http/questions.js';
+import { installAdminAuth, registerAdminAuthRoutes } from './http/admin-auth.js';
+import { registerAdminPageRoutes } from './http/admin.js';
 
 export function buildApp(): FastifyInstance {
   registerReminderHandlers();
   const app = Fastify({ logger: process.env.NODE_ENV !== 'test' });
+  installAdminAuth(app);
   app.get('/healthz', async (_request, reply) => {
     try {
       await getDb()`SELECT 1`;
@@ -26,6 +29,8 @@ export function buildApp(): FastifyInstance {
   registerWorkerRoutes(app);
   registerAppRoutes(app);
   registerQuestionRoutes(app);
+  registerAdminAuthRoutes(app);
+  registerAdminPageRoutes(app);
   return app;
 }
 
