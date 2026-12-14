@@ -7,6 +7,15 @@ import { scheduleJob } from './jobs/schedule.js';
 
 const IST = 'Asia/Kolkata';
 
+export interface Stage6Context {
+  daysInactive: number;
+  lastActivityAt: Date | null;
+  lastActivityLabel: string;
+  missedStudyLogs: number;
+  missedSessions: number;
+  recentParentNotifications: { templateKey: string; channel: string; status: string; createdAt: Date }[];
+}
+
 function nextStudyLogDue(now: Date, time: string): { due: Date; dateKey: number; date: string } {
   const local = DateTime.fromJSDate(now, { zone: 'utc' }).setZone(IST);
   const [hour, minute] = time.split(':').map(Number);
@@ -69,4 +78,41 @@ export async function activityDateTx(tx: Tx, suppliedDate?: string): Promise<str
   if (suppliedDate) return suppliedDate;
   const now = await dbNow(tx);
   return DateTime.fromJSDate(now, { zone: 'utc' }).setZone(IST).toFormat('yyyy-LL-dd');
+}
+
+/** Shared view of the rolling engagement window for escalation and the admin detail page. */
+export async function loadStage6Context(q: Sql | Tx, studentId: string, now: Date): Promise<Stage6Context> {
+  const [student] = await q<{ lastActivityAt: Date | null; baseline: Date }[]>`
+    SELECT last_activity_at AS "lastActivityAt", status_changed_at AS baseline FROM students WHERE id=${studentId}
+  `;
+  if (!student) throw new Error(`Student not found while loading engagement context: ${studentId}`);
+  const localNow = DateTime.fromJSDate(now,{zone:'utc'}).setZone(IST);
+  const today = localNow.toISODate()!;
+  const startDate = localNow.startOf('day').minus({days:6}).toISODate()!;
+  const [missed] = await q<{ missedStudyLogs:number; missedSessions:number }[]>`
+    SELECT
+      (SELECT count(*)::int FROM generate_series(${startDate}::date,${today}::date,interval '1 day') AS day
+        WHERE NOT EXISTS (SELECT 1 FROM activity_logs log WHERE log.student_id=${studentId} AND log.kind='STUDY_LOG' AND log.log_date=day::date)) AS "missedStudyLogs",
+      (SELECT count(*)::int FROM activity_logs log WHERE log.student_id=${studentId}
+        AND log.kind IN ('CLASS_MISSED','MENTOR_SESSION_MISSED')
+        AND COALESCE(log.log_date,(log.created_at AT TIME ZONE 'Asia/Kolkata')::date) BETWEEN ${startDate}::date AND ${today}::date) AS "missedSessions"
+  `;
+  const recentParentNotifications = await q<{templateKey:string;channel:string;status:string;createdAt:Date}[]>`
+    SELECT template_key AS "templateKey",channel,status,created_at AS "createdAt"
+      FROM notifications WHERE student_id=${studentId} AND recipient_role='PARENT'
+     ORDER BY created_at DESC,id DESC LIMIT 3
+  `;
+  const effectiveActivity = student.lastActivityAt ?? student.baseline;
+  const daysInactive = Math.max(0,Math.floor((now.getTime()-effectiveActivity.getTime())/86_400_000));
+  const lastActivityLabel = student.lastActivityAt
+    ? DateTime.fromJSDate(student.lastActivityAt,{zone:'utc'}).setZone(IST).toFormat('yyyy-LL-dd HH:mm ZZZZ')
+    : 'No logged activity';
+  return {
+    daysInactive,
+    lastActivityAt: student.lastActivityAt,
+    lastActivityLabel,
+    missedStudyLogs: missed?.missedStudyLogs ?? 0,
+    missedSessions: missed?.missedSessions ?? 0,
+    recentParentNotifications,
+  };
 }

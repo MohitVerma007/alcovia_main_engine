@@ -4,6 +4,8 @@ import { getDb } from '../db/client.js';
 import { STATUSES } from '../domain/state.js';
 import { loadConfig } from '../domain/config.js';
 import { escapeHtml, renderAdminPage } from '../admin-ui/html.js';
+import { dbNow } from '../lib/clock.js';
+import { loadStage6Context } from '../domain/engagement.js';
 
 const pageSize = 50;
 const filterSchema = z.object({
@@ -271,7 +273,7 @@ export function registerAdminPageRoutes(app: FastifyInstance): void {
          WHERE s.id = ${params.data.id}
       `;
       if (!student) return reply.code(404).type('text/html; charset=utf-8').send('Student not found');
-      const [events, jobs, submission, answers, notifications, attentionRows] = await Promise.all([
+      const [events, jobs, submission, answers, notifications, attentionRows, activities, stage6Context] = await Promise.all([
         db<{ eventType: string; fromStatus: string | null; toStatus: string; actor: string; createdAt: Date }[]>`
           SELECT event_type AS "eventType", from_status AS "fromStatus", to_status AS "toStatus", actor, created_at AS "createdAt"
             FROM onboarding_events WHERE student_id = ${student.id} ORDER BY id
@@ -299,6 +301,11 @@ export function registerAdminPageRoutes(app: FastifyInstance): void {
            WHERE n.student_id = ${student.id} ORDER BY n.created_at, n.id
         `,
         loadAttentionRows(),
+        db<{kind:string;eventId:string|null;logDate:string|null;metadata:unknown;createdAt:Date}[]>`
+          SELECT kind,event_id AS "eventId",log_date::text AS "logDate",metadata,created_at AS "createdAt"
+            FROM activity_logs WHERE student_id=${student.id} ORDER BY created_at DESC,id DESC LIMIT 50
+        `,
+        (async () => loadStage6Context(db,student.id,await dbNow(db)))(),
       ]);
       const notificationsById = new Map(notifications.map((notification) => [notification.id, notification]));
       const notificationRows = notifications.map((notification) => {
@@ -312,6 +319,13 @@ export function registerAdminPageRoutes(app: FastifyInstance): void {
         <form method="post" action="/admin/students/${encodeURIComponent(student.id)}/automation"><input type="hidden" name="_csrf" value="${escapeHtml(request.adminSession!.csrfToken)}"><input type="hidden" name="action" value="${student.automationPaused ? 'resume' : 'pause'}"><button>${student.automationPaused ? 'Resume automation' : 'Pause automation'}</button></form>
         <div class="filters"><form method="post" action="/admin/students/${encodeURIComponent(student.id)}/resend-parent"><input type="hidden" name="_csrf" value="${escapeHtml(request.adminSession!.csrfToken)}"><button>Override: resend parent form link</button></form>
         ${['APP_INSTALL_PENDING','APP_INSTALLED'].includes(student.status) ? `<form method="post" action="/admin/students/${encodeURIComponent(student.id)}/resend-apk"><input type="hidden" name="_csrf" value="${escapeHtml(request.adminSession!.csrfToken)}"><button>Override: resend APK link</button></form>` : ''}</div></section>`;
+      const recentParents = stage6Context.recentParentNotifications.map((notification) => `<li>${escapeHtml(fmtDate(notification.createdAt))} · ${escapeHtml(notification.templateKey)} · ${escapeHtml(notification.channel)} · ${escapeHtml(notification.status)}</li>`).join('');
+      const activityTimeline = activities.map((activity) => `<li><strong>${escapeHtml(activity.kind)}</strong>${activity.eventId ? ` · event ${escapeHtml(activity.eventId)}` : ''}${activity.logDate ? ` · ${escapeHtml(activity.logDate)}` : ''}<br><span class="muted">${escapeHtml(fmtDate(activity.createdAt))} · ${escapeHtml(jsonText(activity.metadata))}</span></li>`).join('');
+      const stage6Panel = `<section class="card"><h2>Engagement and inactivity context</h2><div class="details">
+        ${fact('Days inactive',stage6Context.daysInactive)}${fact('Last activity',stage6Context.lastActivityAt ? stage6Context.lastActivityLabel : 'No logged activity')}
+        ${fact('Missed study logs · last 7 days',stage6Context.missedStudyLogs)}${fact('Missed sessions · last 7 days',stage6Context.missedSessions)}
+        </div><h3>Last 3 parent notifications</h3><ul>${recentParents || '<li>None recorded.</li>'}</ul>
+        <h3>Activity timeline</h3><ul class="timeline">${activityTimeline || '<li>No activity recorded.</li>'}</ul></section>`;
       const body = `<p><a href="/admin">← Back to pipeline</a></p><h1>${escapeHtml(student.name)}</h1>
         <section class="details">
           ${fact('Student ID', student.id)}${fact('Stage', student.status)}${fact('Time in stage', `stuck for ${duration(student.stageSeconds)}`)}
@@ -322,7 +336,7 @@ export function registerAdminPageRoutes(app: FastifyInstance): void {
           ${fact('Form submitted', fmtDate(student.formSubmittedAt))}${fact('First launch', fmtDate(student.firstLaunchAt))}
           ${fact('First login', fmtDate(student.firstLoginAt))}${fact('Onboarded', fmtDate(student.onboardedAt))}
         </section>
-        ${automationControl}<section><h2>Stage timeline</h2><ul class="timeline">${events.map((event) => `<li><strong>${escapeHtml(event.eventType)}</strong> · ${escapeHtml(event.fromStatus ?? '—')} → ${escapeHtml(event.toStatus)}<br><span class="muted">${escapeHtml(event.actor)} · ${escapeHtml(fmtDate(event.createdAt))}</span></li>`).join('') || '<li>No events recorded.</li>'}</ul></section>
+        ${automationControl}${stage6Panel}<section><h2>Stage timeline</h2><ul class="timeline">${events.map((event) => `<li><strong>${escapeHtml(event.eventType)}</strong> · ${escapeHtml(event.fromStatus ?? '—')} → ${escapeHtml(event.toStatus)}<br><span class="muted">${escapeHtml(event.actor)} · ${escapeHtml(fmtDate(event.createdAt))}</span></li>`).join('') || '<li>No events recorded.</li>'}</ul></section>
         <section><h2>Scheduled jobs</h2><div class="table-wrap"><table><thead><tr><th>Job</th><th>Seq</th><th>Run at</th><th>Original due</th><th>Status</th><th>Attempts</th><th>Last error</th></tr></thead><tbody>
           ${jobs.map((job) => `<tr><td>${escapeHtml(job.jobType)}</td><td>${job.sequenceNo}</td><td>${escapeHtml(fmtDate(job.runAt))}</td><td>${escapeHtml(fmtDate(job.originalDueAt))}</td><td>${escapeHtml(job.status)}</td><td>${job.attempts}</td><td>${escapeHtml(job.lastError ?? '—')}</td></tr>`).join('') || '<tr><td colspan="7">No jobs recorded.</td></tr>'}
         </tbody></table></div></section>

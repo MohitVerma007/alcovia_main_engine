@@ -49,13 +49,13 @@ beforeAll(() => {
              VALUES (${job.studentId}, 'JOB_TEST_EFFECT', 'test', ${tx.json({ job: job.id })})`;
     return 'done';
   });
-  registerHandler('INACTIVITY_CHECK', async (tx, job) => {
-    await tx`INSERT INTO onboarding_events (student_id, event_type, actor, metadata)
-             VALUES (${job.studentId}, 'JOB_TEST_STALE_EFFECT', 'test', ${tx.json({ job: job.id })})`;
-    await tx`UPDATE scheduled_jobs SET locked_by = 'lease-thief' WHERE id = ${job.id}`;
-    return 'done';
-  });
-  registerHandler('SESSION_NOTIFY', async () => {
+  registerHandler('SESSION_NOTIFY', async (tx, job) => {
+    if (job.payload.lease_thief === true) {
+      await tx`INSERT INTO onboarding_events (student_id, event_type, actor, metadata)
+               VALUES (${job.studentId}, 'JOB_TEST_STALE_EFFECT', 'test', ${tx.json({ job: job.id })})`;
+      await tx`UPDATE scheduled_jobs SET locked_by = 'lease-thief' WHERE id = ${job.id}`;
+      return 'done';
+    }
     throw new Error('simulated handler failure');
   });
 });
@@ -104,7 +104,7 @@ describe('durable job engine', () => {
 
   it('rolls back handler effects when the worker loses its lease before completion', async () => {
     const studentId = await studentFixture();
-    const jobId = await insertJob(studentId, 'INACTIVITY_CHECK');
+    const jobId = await insertJob(studentId, 'SESSION_NOTIFY', { payload: { lease_thief: true } });
     const [job] = await claimJobs(db, 'stale-worker');
     await expect(processJob(db, job!, 'stale-worker')).rejects.toBeInstanceOf(LeaseLost);
     const [result] = await db<{ status: string; locked_by: string; effects: number }[]>`

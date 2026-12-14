@@ -79,7 +79,15 @@ FROM (VALUES
  ('STUDY_LOG_NUDGE_STUDENT', 'Log today’s study session',
   'Hi {{student_name}}, add a quick study log in Alcovia today to keep your learning plan on track.'),
  ('STUDY_LOG_NUDGE_PARENT', 'Study log missing for {{student_name}}',
-  'Hi {{parent_name}}, {{student_name}} has not added a study log today. Please remind them to log their study session in Alcovia.')
+  'Hi {{parent_name}}, {{student_name}} has not added a study log today. Please remind them to log their study session in Alcovia.'),
+ ('SESSION_MISSED_STUDENT', 'Missed {{session_type}} session',
+  'Hi {{student_name}}, we noticed you missed {{session_name}} ({{session_type}}) on {{session_date}}. Open Alcovia to plan your next session.'),
+ ('SESSION_MISSED_PARENT', '{{student_name}} missed a session',
+  'Hi {{parent_name}}, {{student_name}} missed {{session_name}} ({{session_type}}) on {{session_date}}. Please check in with them.'),
+ ('SESSION_MISSED_CRO', 'Missed session follow-up: {{student_name}}',
+  '{{student_name}} missed {{session_name}} ({{session_type}}) on {{session_date}}. Please follow up with the family.'),
+ ('INACTIVITY_ESCALATION', 'Student inactive: {{student_name}}',
+  '{{student_name}} has been inactive for {{days_inactive}} days. Last activity: {{last_activity_at}}. Missed study logs (7 days): {{missed_study_logs}}. Missed sessions (7 days): {{missed_sessions}}. Recent parent notifications: {{parent_notification_history}}. Escalation {{escalation_no}} of {{max_escalations}}.')
 ) AS t(key, subject, body)
 CROSS JOIN (VALUES ('WHATSAPP'),('SMS'),('EMAIL')) AS ch(channel)
 ON CONFLICT (key, channel) DO NOTHING;

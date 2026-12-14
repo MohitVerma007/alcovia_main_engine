@@ -5,10 +5,12 @@ import { closeDb, getDb } from '../db/client.js';
 import { runTick } from './tick.js';
 import { registerReminderHandlers } from '../domain/jobs/handlers/reminders.js';
 import { registerStudyLogHandler } from '../domain/jobs/handlers/study-log.js';
+import { registerInactivityHandler } from '../domain/jobs/handlers/inactivity.js';
 
 async function main(): Promise<void> {
   registerReminderHandlers();
   registerStudyLogHandler();
+  registerInactivityHandler();
   const env = getEnv();
   const workerId = `${hostname()}:${process.pid}`;
   let stopping = false;

@@ -288,6 +288,7 @@ CREATE TABLE activity_logs (
   id          BIGSERIAL PRIMARY KEY,
   student_id  UUID NOT NULL REFERENCES students(id),
   kind        TEXT NOT NULL,    -- STUDY_LOG, CLASS_ATTENDED, CLASS_MISSED, MENTOR_SESSION_MISSED, APP_OPEN
+  event_id    TEXT,
   log_date    DATE,
   metadata    JSONB NOT NULL DEFAULT '{}',
   created_at  TIMESTAMPTZ NOT NULL DEFAULT virtual_now()
@@ -296,6 +297,8 @@ CREATE INDEX idx_activity_student ON activity_logs(student_id, kind, created_at 
 -- One study log per student per local calendar day; retries cannot create duplicates.
 CREATE UNIQUE INDEX uq_activity_study_log_per_day ON activity_logs(student_id, log_date)
   WHERE kind = 'STUDY_LOG';
+CREATE UNIQUE INDEX uq_activity_event_id ON activity_logs(student_id, event_id)
+  WHERE event_id IS NOT NULL;
 
 -- ---------------------------------------------------------------------
 -- 9. Needs-attention view for admin panel (derived, never stored twice)

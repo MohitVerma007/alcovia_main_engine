@@ -14,10 +14,12 @@ import { registerAdminControlRoutes } from './http/admin-controls.js';
 import { registerAdminEditorRoutes } from './http/admin-editors.js';
 import { registerActivityRoutes } from './http/activity.js';
 import { registerStudyLogHandler } from './domain/jobs/handlers/study-log.js';
+import { registerInactivityHandler } from './domain/jobs/handlers/inactivity.js';
 
 export function buildApp(): FastifyInstance {
   registerReminderHandlers();
   registerStudyLogHandler();
+  registerInactivityHandler();
   const app = Fastify({ logger: process.env.NODE_ENV !== 'test' });
   installAdminAuth(app);
   app.get('/healthz', async (_request, reply) => {

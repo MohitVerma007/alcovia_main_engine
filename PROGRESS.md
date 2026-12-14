@@ -22,7 +22,7 @@ Update this file at the end of every phase. It is the only memory between sessio
 - [x] Task 09 A: controls (trial, pause/resume, resend, clock, tick, mock toggles, simulators)
 - [x] Task 09 B: config, template and question editors
 - [x] Task 10 A: stuck sweep, activity ingestion, study-log nudges
-- [ ] Task 10 B: missed sessions, inactivity escalation
+- [x] Task 10 B: missed sessions, inactivity escalation
 - [ ] Task 11 A: chaos/e2e tests, demo script
 - [ ] Task 11 B: README, Docker, metrics, requirements trace, Loom outline
 
@@ -66,6 +66,7 @@ Update this file at the end of every phase. It is the only memory between sessio
 - 2026-12-15, Task 09 A: Added virtual-clock/worker/mock-provider controls and gated simulators that call the signed payment webhook and app question/event APIs internally. App-event domain functions accept an optional actor so simulator events preserve the admin actor while normal app requests keep `student:app`. No schema changes were needed. `npm run typecheck && npm test` passes all 144 tests.
 - 2026-12-15, Task 09 B: Config edits use `saveConfigKey` for the existing per-key Zod validation; template placeholders are checked against the supported variable list before preview/save; question edits use the same schema, graph validator and versioned upsert as the admin API. Each successful page save writes before/after JSON to `admin_audit` in the same transaction. `npm run typecheck && npm test` passes all 148 tests.
 - 2026-12-15, Task 10 A: `runTick` performs an idempotent stuck update and a transactional, row-locked ONBOARDED-to-ACTIVE sweep that schedules Stage 6 jobs. Activity logs use IST dates; a partial unique index deduplicates daily study logs. Student and parent study nudges use the shared outbox/job scheduling paths, with the parent check suppressed when the day receives a study log. `npm run typecheck && npm test` passes all 155 tests.
+- 2026-12-15, Task 10 B: Missed-session events require a per-student event id and atomically write the event plus student/parent/CRO outbox messages. Daily inactivity checks use virtual activity time, rolling seven-day context, pending-message suppression, repeat intervals and a resettable escalation count. Activity ingestion serializes with inactivity checks and clears resolved STUCK attention. `INACTIVITY_CHECK` is now registered by both server and worker. `npm run typecheck && npm test` passes all 160 tests.
 
 ## Deviations from task files
 - Task 01 A: `npm test` could not complete its Postgres-backed checks because no server is listening on localhost:5432 and Docker Desktop's daemon is unavailable. `npm run typecheck` passes.
@@ -94,10 +95,11 @@ Update this file at the end of every phase. It is the only memory between sessio
 - Task 09 A: Added `src/domain/admin-controls.ts` and `src/http/admin-controls.ts`, registered the routes, extended the shared nav and student/pipeline pages with controls, allowed simulator-originated app events to carry the admin actor, and added `tests/admin-phase-a-controls.test.ts`. Coverage includes trial idempotency, pause/resume deferral, parent/APK/failed-message resends, quiet-hour override, CSRF, production simulator gating, clock/worker/mock controls, signed duplicate payments, app events and the answer-next-question helper. No schema changes were needed. `npm run typecheck && npm test` passes all 144 tests.
 - Task 09 B: Added `/admin/config`, `/admin/templates`, `/admin/questions`, and `/admin/audit`; extended the admin navigation, added the audit table/index, and added real-Postgres editor tests for config rollback/auditing, live reminder cadence and quiet-hour push, placeholder rejection/rendering, graph cycle rejection and branch updates. The question editor uses a JSON tree textarea for both simple and advanced fields; this is the task's allowed JSON-editor path. Rebuilt the database with `npm run db:reset`; `npm run typecheck && npm test` passes all 148 tests.
 - Task 10 A: Added `src/domain/engagement.ts`, the `STUDY_LOG_NUDGE` handler, authenticated `/api/app/activity`, Stage 6 tick/worker registration, nudge templates and a partial unique study-log index. Added `tests/task10-stage6-a.test.ts` for stuck thresholds, concurrent monitoring starts, activity idempotency, nudge timing, quiet-hour push, follow-up suppression and pause deferral. The Task 10 spec says to wait for Task 11A, which remains incomplete; implementation proceeded at the user's explicit request. Task 10 Phase B (`INACTIVITY_CHECK` handling and escalation) remains out of scope for this phase.
+- Task 10 B: Added the `event_id` activity column/index, `SESSION_MISSED_*` and `INACTIVITY_ESCALATION` templates, the inactivity handler, and activity/inactivity context on the admin student page. Added `README.md` with the required pending-session-reminder scope note; Task 11 remains responsible for full run/demo documentation. `tests/task10-stage6-b.test.ts` covers class and mentor events, replay idempotency, three-recipient enqueue, three-day inactivity context/counts, activity reset, pending-message suppression, repeat limits, quiet hours, pause and admin timeline. Updated `tests/jobs-engine.test.ts` to run its synthetic lease-loss scenario through `SESSION_NOTIFY`, since `INACTIVITY_CHECK` now has its production handler; assertions remain intact. Rebuilt the schema with `npm run db:reset`. The final full run passes all 160 tests.
 
 ## Known gaps
 - Task 01 A: Run `npm run db:reset && npm test` once to confirm the reset command itself from an empty database; the current full test run passed against the configured real test database.
-- Task 10 A: `INACTIVITY_CHECK` jobs are now scheduled as required, but their handler is Phase B. If virtual time advances past the first 24-hour due time before Phase B is implemented, the generic worker will retry and eventually mark those jobs failed.
+- Task 11 B: README still needs the complete setup, demo, requirements trace and delivery documentation; this phase added only the Task 10 scope note.
 
 ## Schema changes made after the initial db/schema.sql
 - Task 07 A: Added `questions.content_blocks JSONB NOT NULL DEFAULT '[]'::jsonb` for fact-gated content shown with questions.
@@ -105,3 +107,4 @@ Update this file at the end of every phase. It is the only memory between sessio
 - Task 08 A: No schema changes.
 - Task 09 B: Added `admin_audit` with actor, action, target, before/after JSONB snapshots and a descending timestamp index.
 - Task 10 A: Added a partial unique index on `(activity_logs.student_id, activity_logs.log_date)` for `STUDY_LOG` events, enforcing one daily study log per student.
+- Task 10 B: Added nullable `activity_logs.event_id` and a partial unique index on `(student_id,event_id)` for event-id replay deduplication. No new `attention_reason` was added; inactivity uses existing `STUCK`.
