@@ -25,7 +25,15 @@ FROM (VALUES
  ('CRO_FORM_REMINDER',    'Parent form still pending: {{student_name}}',
   'Parent of {{student_name}} has not completed the onboarding form. Reminder {{reminder_no}} of {{max_reminders}} sent to {{parent_name}}.'),
  ('CRO_ESCALATION',       'Action needed: {{student_name}}''s parent is unresponsive',
-  '{{student_name}}''s parent {{parent_name}} ({{parent_phone}}) has not completed the form after {{max_reminders}} reminders. Please call them. (Escalation {{escalation_no}})')
+  '{{student_name}}''s parent {{parent_name}} ({{parent_phone}}) has not completed the form after {{max_reminders}} reminders. Please call them. (Escalation {{escalation_no}})'),
+ ('APP_LINK',             'Get started with Alcovia',
+  'Hi {{parent_name}}, download Alcovia for {{student_name}} here: {{apk_url}}'),
+ ('APP_REMINDER',         'Install Alcovia for {{student_name}}',
+  'Hi {{parent_name}}, please install Alcovia for {{student_name}}: {{apk_url}} (reminder {{reminder_no}} of {{max_reminders}})'),
+ ('CRO_APP_REMINDER',     'App installation pending: {{student_name}}',
+  '{{student_name}} has not launched Alcovia yet. Reminder {{reminder_no}} of {{max_reminders}}.'),
+ ('CRO_FORM_COMPLETED',   'Parent form completed: {{student_name}}',
+  '{{parent_name}} completed the onboarding form for {{student_name}}. APK link sent to the family.')
 ) AS t(key, subject, body)
 CROSS JOIN (VALUES ('WHATSAPP'),('SMS'),('EMAIL')) AS ch(channel)
 ON CONFLICT (key, channel) DO NOTHING;

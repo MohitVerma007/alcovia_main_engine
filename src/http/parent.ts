@@ -1,12 +1,43 @@
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { z } from 'zod';
-import { getDb } from '../db/client.js';
+import { getDb, withTx } from '../db/client.js';
+import { submitParentFormTx } from '../domain/parent-form.js';
 import { lookupToken } from '../domain/tokens.js';
+import { normalizePhone } from '../lib/validate.js';
 
 const tokenParam = z.object({ token: z.string().regex(/^[A-Za-z0-9_-]{43}$/) });
 const limit = 30;
 const windowMs = 60_000;
 const requestsByIpAndRoute = new Map<string, number[]>();
+
+const phoneSchema = z.string().trim().transform((value, context) => {
+  try {
+    return normalizePhone(value);
+  } catch (error) {
+    context.addIssue({ code: z.ZodIssueCode.custom, message: error instanceof Error ? error.message : 'Invalid phone number' });
+    return z.NEVER;
+  }
+});
+const optionalPhoneSchema = z.preprocess((value) => value === '' || value === undefined ? undefined : value, phoneSchema.optional());
+const parentFormSchema = z.object({
+  parent_name: z.string().trim().min(1).max(200),
+  parent_phone: phoneSchema,
+  parent_email: z.string().trim().email().transform((email) => email.toLowerCase()),
+  student_phone: optionalPhoneSchema,
+  data: z.record(z.string(), z.unknown()).default({}),
+  school_or_grade: z.string().trim().max(500).optional(),
+  notes: z.string().trim().max(5000).optional(),
+}).strict().transform((body) => ({
+  parentName: body.parent_name,
+  parentPhone: body.parent_phone,
+  parentEmail: body.parent_email,
+  ...(body.student_phone ? { studentPhone: body.student_phone } : {}),
+  data: {
+    ...body.data,
+    ...(body.school_or_grade ? { school_or_grade: body.school_or_grade } : {}),
+    ...(body.notes ? { notes: body.notes } : {}),
+  },
+}));
 
 function allowed(request: FastifyRequest): boolean {
   const route = request.routeOptions.url ?? 'parent-token';
@@ -53,7 +84,17 @@ function unavailableMessage(state: string): string {
   }
 }
 
+function formResultPage(title: string, message: string): string {
+  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${title}</title></head><body><main><h1>${title}</h1><p>${message}</p></main></body></html>`;
+}
+
 export function registerParentRoutes(app: FastifyInstance): void {
+  app.addContentTypeParser('application/x-www-form-urlencoded', { parseAs: 'string' }, (_request, body, done) => {
+    const raw = typeof body === 'string' ? body : body.toString('utf8');
+    const values = Object.fromEntries(new URLSearchParams(raw).entries());
+    done(null, values);
+  });
+
   app.get('/api/parent/:token', async (request, reply) => {
     if (!allowed(request)) return reply.code(429).send({ error: 'rate limit exceeded' });
     const parsed = tokenParam.safeParse(request.params);
@@ -85,5 +126,40 @@ export function registerParentRoutes(app: FastifyInstance): void {
 <label>School or grade <input name="school_or_grade"></label>
 <label>What would you like us to know? <textarea name="notes"></textarea></label>
 <button type="submit">Continue</button></form></main></body></html>`);
+  });
+
+  app.post('/api/parent/:token/submit', async (request, reply) => {
+    if (!allowed(request)) {
+      const isHtml = request.headers['content-type']?.startsWith('application/x-www-form-urlencoded');
+      return isHtml
+        ? reply.code(429).type('text/html; charset=utf-8').send(formResultPage('Please wait', 'Too many submissions. Try again shortly.'))
+        : reply.code(429).send({ error: 'rate limit exceeded' });
+    }
+    const params = tokenParam.safeParse(request.params);
+    if (!params.success) return reply.code(404).send({ state: 'unknown' });
+    const parsed = parentFormSchema.safeParse(request.body);
+    if (!parsed.success) return reply.code(400).send({ error: 'invalid parent form', issues: parsed.error.issues });
+
+    try {
+      const result = await withTx((tx) => submitParentFormTx(tx, params.data.token, parsed.data));
+      if (result === 'not_found') return reply.code(404).send({ state: 'unknown' });
+      if (result === 'gone') return reply.code(410).send({ state: 'unavailable' });
+      if (result === 'conflict') return reply.code(409).send({ state: 'conflict' });
+
+      const isHtml = request.headers['content-type']?.startsWith('application/x-www-form-urlencoded')
+        || request.headers.accept?.includes('text/html');
+      if (isHtml) {
+        const message = result === 'submitted'
+          ? 'Thank you. We received your details and will help you get started with Alcovia.'
+          : 'Thank you. This onboarding form has already been received.';
+        return reply.code(result === 'submitted' ? 201 : 200)
+          .type('text/html; charset=utf-8')
+          .send(formResultPage('Thank you', message));
+      }
+      return reply.code(result === 'submitted' ? 201 : 200).send({ status: result });
+    } catch (error) {
+      request.log.error({ err: error }, 'Parent form submission failed');
+      return reply.code(500).send({ error: 'parent form submission failed' });
+    }
   });
 }

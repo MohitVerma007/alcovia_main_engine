@@ -13,7 +13,7 @@ Update this file at the end of every phase. It is the only memory between sessio
 - [x] Task 04 B: Stage 2 wiring + resend
 - [x] Task 05 A: job engine, worker, tick, clock API
 - [x] Task 05 B: reminders, quiet-hour push, escalation
-- [ ] Task 06 A: form submit + APK
+- [x] Task 06 A: form submit + APK
 - [ ] Task 06 B: launch ping, first login, app reminders
 - [ ] Task 07 A: decision engine (pure)
 - [ ] Task 07 B: question APIs, sample tree, graph validation
@@ -51,6 +51,8 @@ Update this file at the end of every phase. It is the only memory between sessio
 - 2026-12-14, Task 05 A: `runTick` drains jobs and notifications for up to 20 rounds; the standalone worker logs each tick, waits by configured poll interval, and finishes its current tick on SIGTERM/SIGINT.
 - 2026-12-14, Task 05 B: Reminder intervals are based on handler processing time, so late or quiet-hour-shifted jobs never cause catch-up bursts; config changes apply to the next scheduled interval.
 - 2026-12-14, Task 05 B: Escalations use their payload stage allowlist, record `REMINDERS_EXHAUSTED` attention without changing stage, and schedule repeats up to the configured maximum. Escalation notifications also use a stage guard after form submission.
+- 2026-12-14, Task 06 A: Parent form submission consumes the token, inserts the unique submission, transitions the student, queues APK/CRO notifications, and schedules the app reminder in one transaction; losing concurrent submits return conflict/gone/idempotent responses without duplicate effects.
+- 2026-12-14, Task 06 A: APP_LINK goes to the parent's phone and email plus the student's phone only when a number exists; app-facing templates are stage-guarded to the install stages.
 
 ## Deviations from task files
 - Task 01 A: `npm test` could not complete its Postgres-backed checks because no server is listening on localhost:5432 and Docker Desktop's daemon is unavailable. `npm run typecheck` passes.
@@ -64,6 +66,8 @@ Update this file at the end of every phase. It is the only memory between sessio
 - Task 04 B: Added `src/domain/jobs/schedule.ts`, completed Stage 2 wiring in `src/domain/onboarding.ts`, and added `resendParentLink`. Extended notification sequence typing/fallback parsing for resend dedupe keys and added `tests/task04-stage2.test.ts` for initial atomic setup, quiet-hour scheduling, webhook idempotency, rollback, resend/revocation/paused override, and zero-reminder escalation. No schema changes were needed. `npm run typecheck && npm test` passes all 72 tests.
 - Task 05 A: Added `src/domain/jobs/engine.ts`, `src/worker/tick.ts`, `src/worker/index.ts`, `src/http/worker.ts`, and `tests/jobs-engine.test.ts`; registered protected worker tick and virtual clock routes in `src/server.ts`. Tests cover virtual due time, real leases, concurrency, recovery, lease-loss rollback, retries/attention, pause/resume, authentication, and cumulative clock updates. No schema changes were needed. `npm run typecheck && npm test` passes all 80 tests.
 - Task 05 B: Added `src/domain/jobs/handlers/reminders.ts`, registered both job handlers for the HTTP app and standalone worker, and added a `CRO_ESCALATION` notification stage guard. Added `tests/stage3.test.ts` covering the demo schedule, quiet-hour push, delayed clock jumps, escalation repeats/limit, stage transition cancellation, dynamic interval changes, concurrent ticks, and lease recovery. No schema changes were needed. `npm run typecheck && npm test` passes all 86 tests.
+- Task 06 A: Added `src/domain/parent-form.ts`, the rate-limited `POST /api/parent/:token/submit` route, the native form-urlencoded parser and thank-you response, APP_LINK/APP_REMINDER/CRO_APP_REMINDER/CRO_FORM_COMPLETED seed templates, and `tests/task06-form.test.ts`. Added app-stage guards for APP_LINK and reminder templates. No schema changes were needed. `npm run typecheck && npm test` passes all 93 tests.
+- Task 06 A deviation: The parent page uses a native URL-encoded form, so its content type is parsed in the existing parent route registration; JSON clients use the same endpoint and response remains data-minimal.
 
 ## Known gaps
 - Task 01 A: Run `npm run db:reset && npm test` once to confirm the reset command itself from an empty database; the current full test run passed against the configured real test database.
