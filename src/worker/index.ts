@@ -4,9 +4,11 @@ import { getEnv } from '../config/env.js';
 import { closeDb, getDb } from '../db/client.js';
 import { runTick } from './tick.js';
 import { registerReminderHandlers } from '../domain/jobs/handlers/reminders.js';
+import { registerStudyLogHandler } from '../domain/jobs/handlers/study-log.js';
 
 async function main(): Promise<void> {
   registerReminderHandlers();
+  registerStudyLogHandler();
   const env = getEnv();
   const workerId = `${hostname()}:${process.pid}`;
   let stopping = false;

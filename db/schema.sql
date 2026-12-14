@@ -293,6 +293,9 @@ CREATE TABLE activity_logs (
   created_at  TIMESTAMPTZ NOT NULL DEFAULT virtual_now()
 );
 CREATE INDEX idx_activity_student ON activity_logs(student_id, kind, created_at DESC);
+-- One study log per student per local calendar day; retries cannot create duplicates.
+CREATE UNIQUE INDEX uq_activity_study_log_per_day ON activity_logs(student_id, log_date)
+  WHERE kind = 'STUDY_LOG';
 
 -- ---------------------------------------------------------------------
 -- 9. Needs-attention view for admin panel (derived, never stored twice)

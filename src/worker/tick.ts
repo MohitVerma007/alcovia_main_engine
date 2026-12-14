@@ -1,6 +1,7 @@
 import type { Sql } from '../db/client.js';
 import { claimJobs, LeaseLost, processJob } from '../domain/jobs/engine.js';
 import { deliverDue } from '../domain/notifications/deliver.js';
+import { startMonitoringSweep, sweepStuckStudents } from '../domain/engagement.js';
 
 export interface TickOptions {
   workerId: string;
@@ -17,6 +18,8 @@ const MAX_ROUNDS = 20;
 /** Drains durable work until idle or the bounded round cap. */
 export async function runTick(sql: Sql, options: TickOptions): Promise<TickResult> {
   if (!options.workerId.trim()) throw new TypeError('Worker id is required');
+  await sweepStuckStudents(sql);
+  await startMonitoringSweep(sql);
   const result: TickResult = { jobsProcessed: 0, notificationsProcessed: 0, rounds: 0 };
   for (let round = 0; round < MAX_ROUNDS; round += 1) {
     const jobs = await claimJobs(sql, options.workerId);

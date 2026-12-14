@@ -75,7 +75,11 @@ FROM (VALUES
  ('CRO_APP_REMINDER',     'App installation pending: {{student_name}}',
   '{{student_name}} has not launched Alcovia yet. Reminder {{reminder_no}} of {{max_reminders}}.'),
  ('CRO_FORM_COMPLETED',   'Parent form completed: {{student_name}}',
-  '{{parent_name}} completed the onboarding form for {{student_name}}. APK link sent to the family.')
+  '{{parent_name}} completed the onboarding form for {{student_name}}. APK link sent to the family.'),
+ ('STUDY_LOG_NUDGE_STUDENT', 'Log today’s study session',
+  'Hi {{student_name}}, add a quick study log in Alcovia today to keep your learning plan on track.'),
+ ('STUDY_LOG_NUDGE_PARENT', 'Study log missing for {{student_name}}',
+  'Hi {{parent_name}}, {{student_name}} has not added a study log today. Please remind them to log their study session in Alcovia.')
 ) AS t(key, subject, body)
 CROSS JOIN (VALUES ('WHATSAPP'),('SMS'),('EMAIL')) AS ch(channel)
 ON CONFLICT (key, channel) DO NOTHING;
