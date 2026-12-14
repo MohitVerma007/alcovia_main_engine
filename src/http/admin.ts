@@ -152,7 +152,7 @@ function pipelineBody(input: {
   const { filters } = input;
   const funnel = STATUSES.map((status) => `<a href="${queryString({ ...filters, stage: status }, 1)}"><span>${escapeHtml(status.replaceAll('_', ' '))}</span><b>${input.counts[status] ?? 0}</b></a>`).join('');
   const rows = input.rows.map((row) => `<tr>
-    <td><a href="/admin/students/${encodeURIComponent(row.id)}">${escapeHtml(row.name)}</a><br><span class="muted">${escapeHtml(row.phone ?? 'No student phone')}</span></td>
+    <td><input type="checkbox" name="student_check" value="${escapeHtml(row.id)}" aria-label="Select ${escapeHtml(row.name)}"><br><a href="/admin/students/${encodeURIComponent(row.id)}">${escapeHtml(row.name)}</a><br><span class="muted">${escapeHtml(row.phone ?? 'No student phone')}</span></td>
     <td>${escapeHtml(row.parentName)}<br><span class="muted">${escapeHtml(row.parentPhone)} · ${escapeHtml(row.parentEmail)}</span></td>
     <td>${escapeHtml(row.croName)}</td>
     <td><span class="badge">${escapeHtml(row.stage.replaceAll('_', ' '))}</span><br><span class="muted">stuck for ${escapeHtml(duration(row.stageSeconds))}</span></td>
@@ -177,8 +177,10 @@ function pipelineBody(input: {
       <label>Search<input name="search" value="${escapeHtml(filters.search)}" placeholder="Student, parent, phone, email"></label>
       <button type="submit">Filter</button>
     </form>
+    <form id="bulk-automation" method="post" action="/admin/students/bulk-automation">${input.csrf ? `<input type="hidden" name="_csrf" value="${escapeHtml(input.csrf)}">` : ''}<input type="hidden" name="student_ids" value=""><div class="filters"><label>Selected students<select name="action"><option value="pause">Pause automation</option><option value="resume">Resume automation</option></select></label><button type="submit">Apply to selected</button></div>
     <div class="table-wrap"><table><thead><tr><th>Student</th><th>Parent</th><th>CRO</th><th>Stage</th><th>Automation</th><th>Attention</th><th>Last notification</th><th>Trigger</th></tr></thead>
-    <tbody>${rows || '<tr><td colspan="8">No students match these filters.</td></tr>'}</tbody></table></div>
+    <tbody>${rows || '<tr><td colspan="8">No students match these filters.</td></tr>'}</tbody></table></div></form>
+    <script>document.getElementById('bulk-automation')?.addEventListener('submit',function(event){const form=event.currentTarget;const ids=[...form.querySelectorAll('input[name="student_check"]:checked')].map((item)=>item.value);form.querySelector('input[name="student_ids"]').value=ids.join(',');if(!ids.length){event.preventDefault();alert('Select at least one student.');}});</script>
     <div class="pagination">${previous}<span>Showing ${start}–${end} of ${input.total}</span>${next}</div>`;
 }
 
@@ -246,19 +248,26 @@ export function registerAdminPageRoutes(app: FastifyInstance): void {
     try {
       const db = getDb();
       const [student] = await db<{
-        id: string; name: string; phone: string | null; status: string; statusChangedAt: Date; stageSeconds: number;
+        id: string; name: string; phone: string | null; status: string; statusChangedAt: Date; stageSeconds: number; pausedSince: Date | null;
         automationPaused: boolean; needsAttention: boolean; attentionReason: string | null; triggerType: string; triggerKey: string;
         formSubmittedAt: Date | null; firstLaunchAt: Date | null; firstLoginAt: Date | null; onboardedAt: Date | null;
         parentName: string; parentPhone: string; parentEmail: string; croName: string; croEmail: string; croPhone: string | null;
       }[]>`
         SELECT s.id, s.name, s.phone, s.status, s.status_changed_at AS "statusChangedAt",
                extract(epoch FROM (virtual_now() - s.status_changed_at))::float8 AS "stageSeconds",
-               s.automation_paused AS "automationPaused", s.needs_attention AS "needsAttention", s.attention_reason AS "attentionReason",
+               s.automation_paused AS "automationPaused", paused.created_at AS "pausedSince",
+               s.needs_attention AS "needsAttention", s.attention_reason AS "attentionReason",
                s.trigger_type AS "triggerType", s.trigger_key AS "triggerKey", s.form_submitted_at AS "formSubmittedAt",
                s.first_launch_at AS "firstLaunchAt", s.first_login_at AS "firstLoginAt", s.onboarded_at AS "onboardedAt",
                p.name AS "parentName", p.phone AS "parentPhone", p.email AS "parentEmail",
                c.name AS "croName", c.email AS "croEmail", c.phone AS "croPhone"
           FROM students s JOIN parents p ON p.id = s.parent_id JOIN cros c ON c.id = s.cro_id
+          LEFT JOIN LATERAL (
+            SELECT e.created_at FROM onboarding_events e
+             WHERE e.student_id = s.id AND e.event_type = 'PAUSED'
+               AND NOT EXISTS (SELECT 1 FROM onboarding_events resumed WHERE resumed.student_id = s.id AND resumed.event_type = 'RESUMED' AND resumed.id > e.id)
+             ORDER BY e.id DESC LIMIT 1
+          ) paused ON s.automation_paused = TRUE
          WHERE s.id = ${params.data.id}
       `;
       if (!student) return reply.code(404).type('text/html; charset=utf-8').send('Student not found');
@@ -295,20 +304,25 @@ export function registerAdminPageRoutes(app: FastifyInstance): void {
       const notificationRows = notifications.map((notification) => {
         const parent = notification.fallbackOf ? notificationsById.get(notification.fallbackOf) : undefined;
         const explanation = fallbackExplanation(notification, parent);
-        return `<tr id="notification-${escapeHtml(notification.id)}" class="${['FAILED', 'BOUNCED', 'INVALID_NUMBER'].includes(notification.status) ? 'failed' : ''}"><td>${escapeHtml(fmtDate(notification.createdAt))}</td><td>${escapeHtml(notification.recipientRole)} · ${escapeHtml(notification.channel)}<br>${escapeHtml(notification.recipient)}</td><td>${escapeHtml(notification.templateKey)}</td><td>${escapeHtml(notification.status)}</td><td>${notification.attempts}</td><td>${escapeHtml(notification.errorCode ?? notification.errorMessage ?? '—')}</td><td>${parent ? `Fallback of ${escapeHtml(parent.channel)} · ${escapeHtml(explanation)}` : notification.fallbackOf ? `Fallback of ${escapeHtml(notification.fallbackOf)}` : 'Original'}${notification.fallbackOf ? `<br><a href="#notification-${encodeURIComponent(notification.fallbackOf)}">View parent</a>` : ''}</td><td><pre>${escapeHtml(safeRenderedBody(notification.body))}</pre></td></tr>`;
+        const resend = notification.status === 'FAILED' ? `<form method="post" action="/admin/notifications/${encodeURIComponent(notification.id)}/resend"><input type="hidden" name="_csrf" value="${escapeHtml(request.adminSession!.csrfToken)}"><button>Override: resend failed notification</button></form>` : '—';
+        return `<tr id="notification-${escapeHtml(notification.id)}" class="${['FAILED', 'BOUNCED', 'INVALID_NUMBER'].includes(notification.status) ? 'failed' : ''}"><td>${escapeHtml(fmtDate(notification.createdAt))}</td><td>${escapeHtml(notification.recipientRole)} · ${escapeHtml(notification.channel)}<br>${escapeHtml(notification.recipient)}</td><td>${escapeHtml(notification.templateKey)}</td><td>${escapeHtml(notification.status)}</td><td>${notification.attempts}</td><td>${escapeHtml(notification.errorCode ?? notification.errorMessage ?? '—')}</td><td>${parent ? `Fallback of ${escapeHtml(parent.channel)} · ${escapeHtml(explanation)}` : notification.fallbackOf ? `Fallback of ${escapeHtml(notification.fallbackOf)}` : 'Original'}${notification.fallbackOf ? `<br><a href="#notification-${encodeURIComponent(notification.fallbackOf)}">View parent</a>` : ''}</td><td><pre>${escapeHtml(safeRenderedBody(notification.body))}</pre></td><td>${resend}</td></tr>`;
       }).join('');
       const fact = (label: string, value: unknown) => `<div class="card"><span class="muted">${label}</span><br><strong>${escapeHtml(value ?? '—')}</strong></div>`;
+      const automationControl = `<section class="card"><h2>Automation controls</h2><p>${student.automationPaused ? `Paused since ${escapeHtml(fmtDate(student.pausedSince))}; jobs and notifications will resume when automation is resumed.` : 'Automation is running.'}</p>
+        <form method="post" action="/admin/students/${encodeURIComponent(student.id)}/automation"><input type="hidden" name="_csrf" value="${escapeHtml(request.adminSession!.csrfToken)}"><input type="hidden" name="action" value="${student.automationPaused ? 'resume' : 'pause'}"><button>${student.automationPaused ? 'Resume automation' : 'Pause automation'}</button></form>
+        <div class="filters"><form method="post" action="/admin/students/${encodeURIComponent(student.id)}/resend-parent"><input type="hidden" name="_csrf" value="${escapeHtml(request.adminSession!.csrfToken)}"><button>Override: resend parent form link</button></form>
+        ${['APP_INSTALL_PENDING','APP_INSTALLED'].includes(student.status) ? `<form method="post" action="/admin/students/${encodeURIComponent(student.id)}/resend-apk"><input type="hidden" name="_csrf" value="${escapeHtml(request.adminSession!.csrfToken)}"><button>Override: resend APK link</button></form>` : ''}</div></section>`;
       const body = `<p><a href="/admin">← Back to pipeline</a></p><h1>${escapeHtml(student.name)}</h1>
         <section class="details">
           ${fact('Student ID', student.id)}${fact('Stage', student.status)}${fact('Time in stage', `stuck for ${duration(student.stageSeconds)}`)}
-          ${fact('Stage changed at', fmtDate(student.statusChangedAt))}${fact('Automation', student.automationPaused ? 'Paused' : 'Running')}
+          ${fact('Stage changed at', fmtDate(student.statusChangedAt))}${fact('Automation', student.automationPaused ? `Paused since ${fmtDate(student.pausedSince)}` : 'Running')}
           ${fact('Attention', student.needsAttention ? student.attentionReason : 'None')}${fact('Trigger', `${student.triggerType} · ${student.triggerKey}`)}
           ${fact('Student phone', student.phone)}${fact('Parent', student.parentName)}${fact('Parent phone', student.parentPhone)}${fact('Parent email', student.parentEmail)}
           ${fact('CRO', student.croName)}${fact('CRO email', student.croEmail)}${fact('CRO phone', student.croPhone)}
           ${fact('Form submitted', fmtDate(student.formSubmittedAt))}${fact('First launch', fmtDate(student.firstLaunchAt))}
           ${fact('First login', fmtDate(student.firstLoginAt))}${fact('Onboarded', fmtDate(student.onboardedAt))}
         </section>
-        <section><h2>Stage timeline</h2><ul class="timeline">${events.map((event) => `<li><strong>${escapeHtml(event.eventType)}</strong> · ${escapeHtml(event.fromStatus ?? '—')} → ${escapeHtml(event.toStatus)}<br><span class="muted">${escapeHtml(event.actor)} · ${escapeHtml(fmtDate(event.createdAt))}</span></li>`).join('') || '<li>No events recorded.</li>'}</ul></section>
+        ${automationControl}<section><h2>Stage timeline</h2><ul class="timeline">${events.map((event) => `<li><strong>${escapeHtml(event.eventType)}</strong> · ${escapeHtml(event.fromStatus ?? '—')} → ${escapeHtml(event.toStatus)}<br><span class="muted">${escapeHtml(event.actor)} · ${escapeHtml(fmtDate(event.createdAt))}</span></li>`).join('') || '<li>No events recorded.</li>'}</ul></section>
         <section><h2>Scheduled jobs</h2><div class="table-wrap"><table><thead><tr><th>Job</th><th>Seq</th><th>Run at</th><th>Original due</th><th>Status</th><th>Attempts</th><th>Last error</th></tr></thead><tbody>
           ${jobs.map((job) => `<tr><td>${escapeHtml(job.jobType)}</td><td>${job.sequenceNo}</td><td>${escapeHtml(fmtDate(job.runAt))}</td><td>${escapeHtml(fmtDate(job.originalDueAt))}</td><td>${escapeHtml(job.status)}</td><td>${job.attempts}</td><td>${escapeHtml(job.lastError ?? '—')}</td></tr>`).join('') || '<tr><td colspan="7">No jobs recorded.</td></tr>'}
         </tbody></table></div></section>
@@ -316,8 +330,8 @@ export function registerAdminPageRoutes(app: FastifyInstance): void {
         <section><h2>Answers</h2><div class="table-wrap"><table><thead><tr><th>Question</th><th>Answer</th><th>Answered at</th></tr></thead><tbody>
           ${answers.map((answer) => `<tr><td>${escapeHtml(answer.text)}<br><span class="muted">${escapeHtml(answer.key)}</span></td><td><pre>${escapeHtml(jsonText(answer.answer))}</pre></td><td>${escapeHtml(fmtDate(answer.answeredAt))}</td></tr>`).join('') || '<tr><td colspan="3">No answers recorded.</td></tr>'}
         </tbody></table></div></section>
-        <section id="notifications"><h2>Notification history</h2><p class="muted">Fallback rows reference the failed parent attempt and are shown in creation order.</p><div class="table-wrap"><table><thead><tr><th>Time</th><th>Recipient</th><th>Template</th><th>Status</th><th>Attempts</th><th>Error</th><th>Fallback chain</th><th>Rendered body</th></tr></thead><tbody>
-          ${notificationRows || '<tr><td colspan="8">No notifications recorded.</td></tr>'}
+        <section id="notifications"><h2>Notification history</h2><p class="muted">Fallback rows reference the failed parent attempt and are shown in creation order.</p><div class="table-wrap"><table><thead><tr><th>Time</th><th>Recipient</th><th>Template</th><th>Status</th><th>Attempts</th><th>Error</th><th>Fallback chain</th><th>Rendered body</th><th>Action</th></tr></thead><tbody>
+          ${notificationRows || '<tr><td colspan="9">No notifications recorded.</td></tr>'}
         </tbody></table></div></section>`;
       return reply.type('text/html; charset=utf-8').send(renderAdminPage({ title: student.name, body, admin: request.adminUser!, csrfToken: request.adminSession!.csrfToken, attentionCount: attentionRows.length }));
     } catch (error) {

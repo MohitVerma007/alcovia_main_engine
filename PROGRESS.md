@@ -19,7 +19,7 @@ Update this file at the end of every phase. It is the only memory between sessio
 - [x] Task 07 B: question APIs, sample tree, graph validation
 - [x] Task 08 A: admin auth, pipeline, student detail
 - [x] Task 08 B: needs attention, outbox, notification history
-- [ ] Task 09 A: controls (trial, pause/resume, resend, clock, tick, mock toggles, simulators)
+- [x] Task 09 A: controls (trial, pause/resume, resend, clock, tick, mock toggles, simulators)
 - [ ] Task 09 B: config, template and question editors
 - [ ] Task 10 A: stuck sweep, activity ingestion, study-log nudges
 - [ ] Task 10 B: missed sessions, inactivity escalation
@@ -62,6 +62,8 @@ Update this file at the end of every phase. It is the only memory between sessio
 - 2026-12-15, Task 08 A: Pipeline stage duration comes from `virtual_now()` and default ordering uses oldest `status_changed_at`; admin-rendered data passes through a shared HTML escape helper. A reusable stage/event invariant helper is available to later integration tests.
 - 2026-12-15, Task 08 B: Attention rows combine `v_needs_attention` sources with virtual-clock stage-threshold checks from `stuck_threshold_hours`; the same computed list backs the nav count. Outbox filters are validated at the route boundary, failed rows are highlighted, and student history renders each fallback attempt with its parent channel explanation.
 - 2026-12-15, Task 08 B: Rendered notification bodies redact parent-link tokens before display, preserving Phase A's no-raw-token rule while showing the stored message. No schema changes were needed. `npm run typecheck && npm test` passes all 138 tests.
+- 2026-12-15, Task 09 A: Trial UI uses a render-time idempotency key and the existing atomic onboarding transaction. Pause/resume and manual resends serialize on the student row and write admin-actor events; `paused since` comes from the latest unmatched PAUSED event rather than adding duplicate state columns.
+- 2026-12-15, Task 09 A: Added virtual-clock/worker/mock-provider controls and gated simulators that call the signed payment webhook and app question/event APIs internally. App-event domain functions accept an optional actor so simulator events preserve the admin actor while normal app requests keep `student:app`. No schema changes were needed. `npm run typecheck && npm test` passes all 144 tests.
 
 ## Deviations from task files
 - Task 01 A: `npm test` could not complete its Postgres-backed checks because no server is listening on localhost:5432 and Docker Desktop's daemon is unavailable. `npm run typecheck` passes.
@@ -87,6 +89,7 @@ Update this file at the end of every phase. It is the only memory between sessio
 - Task 08 A deviation: Page queries and route rendering are kept together in `src/http/admin.ts`, with shared escaping and layout in `src/admin-ui/html.ts`; this avoids a second rendering dependency while using server-rendered HTML.
 - Task 08 B: Added `/admin/attention` and `/admin/outbox`, the nav attention count, filters, status-specific guidance, notification attempts and rendered bodies on student detail, fallback-chain explanations, and `tests/admin-phase-b.test.ts`. Tests cover all student attention reasons, threshold timing, mock email bounce, outbox filters, count parity and fallback ordering. No schema changes were needed. `npm run typecheck && npm test` passes all 138 tests.
 - Task 08 B deviation: Raw parent-link tokens in rendered notification bodies are replaced with a redaction marker to honor the existing no-token display invariant.
+- Task 09 A: Added `src/domain/admin-controls.ts` and `src/http/admin-controls.ts`, registered the routes, extended the shared nav and student/pipeline pages with controls, allowed simulator-originated app events to carry the admin actor, and added `tests/admin-phase-a-controls.test.ts`. Coverage includes trial idempotency, pause/resume deferral, parent/APK/failed-message resends, quiet-hour override, CSRF, production simulator gating, clock/worker/mock controls, signed duplicate payments, app events and the answer-next-question helper. No schema changes were needed. `npm run typecheck && npm test` passes all 144 tests.
 
 ## Known gaps
 - Task 01 A: Run `npm run db:reset && npm test` once to confirm the reset command itself from an empty database; the current full test run passed against the configured real test database.
