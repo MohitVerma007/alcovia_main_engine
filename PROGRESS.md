@@ -14,7 +14,7 @@ Update this file at the end of every phase. It is the only memory between sessio
 - [x] Task 05 A: job engine, worker, tick, clock API
 - [x] Task 05 B: reminders, quiet-hour push, escalation
 - [x] Task 06 A: form submit + APK
-- [ ] Task 06 B: launch ping, first login, app reminders
+- [x] Task 06 B: launch ping, first login, app reminders
 - [ ] Task 07 A: decision engine (pure)
 - [ ] Task 07 B: question APIs, sample tree, graph validation
 - [ ] Task 08 A: admin auth, pipeline, student detail
@@ -53,6 +53,8 @@ Update this file at the end of every phase. It is the only memory between sessio
 - 2026-12-14, Task 05 B: Escalations use their payload stage allowlist, record `REMINDERS_EXHAUSTED` attention without changing stage, and schedule repeats up to the configured maximum. Escalation notifications also use a stage guard after form submission.
 - 2026-12-14, Task 06 A: Parent form submission consumes the token, inserts the unique submission, transitions the student, queues APK/CRO notifications, and schedules the app reminder in one transaction; losing concurrent submits return conflict/gone/idempotent responses without duplicate effects.
 - 2026-12-14, Task 06 A: APP_LINK goes to the parent's phone and email plus the student's phone only when a number exists; app-facing templates are stage-guarded to the install stages.
+- 2026-12-14, Task 06 B: App ping and first-login events are idempotent and authenticated with constant-time app-key comparison; first login from APP_INSTALL_PENDING records a synthetic launch event, backfills launch time, and uses the shared transition to cancel reminders.
+- 2026-12-14, Task 06 B: Parent and app reminders share one transactional handler for stage guards, actual-processing-time cadence, quiet-hour scheduling, and escalation; app-stage escalation notifications remain deliverable while those stages are current.
 
 ## Deviations from task files
 - Task 01 A: `npm test` could not complete its Postgres-backed checks because no server is listening on localhost:5432 and Docker Desktop's daemon is unavailable. `npm run typecheck` passes.
@@ -68,6 +70,7 @@ Update this file at the end of every phase. It is the only memory between sessio
 - Task 05 B: Added `src/domain/jobs/handlers/reminders.ts`, registered both job handlers for the HTTP app and standalone worker, and added a `CRO_ESCALATION` notification stage guard. Added `tests/stage3.test.ts` covering the demo schedule, quiet-hour push, delayed clock jumps, escalation repeats/limit, stage transition cancellation, dynamic interval changes, concurrent ticks, and lease recovery. No schema changes were needed. `npm run typecheck && npm test` passes all 86 tests.
 - Task 06 A: Added `src/domain/parent-form.ts`, the rate-limited `POST /api/parent/:token/submit` route, the native form-urlencoded parser and thank-you response, APP_LINK/APP_REMINDER/CRO_APP_REMINDER/CRO_FORM_COMPLETED seed templates, and `tests/task06-form.test.ts`. Added app-stage guards for APP_LINK and reminder templates. No schema changes were needed. `npm run typecheck && npm test` passes all 93 tests.
 - Task 06 A deviation: The parent page uses a native URL-encoded form, so its content type is parsed in the existing parent route registration; JSON clients use the same endpoint and response remains data-minimal.
+- Task 06 B: Added `src/domain/app-events.ts`, `src/http/app.ts`, shared reminder logic in `src/domain/jobs/handlers/reminder-common.ts`, and `tests/task06-app.test.ts`; wired app routes and APP_INSTALL_REMINDER registration and expanded escalation delivery stage guards. Tests cover auth, missing/unknown students, ping/login idempotency, synthetic launch, reminder cancellation and delivery guards, interval/quiet-hour behavior, escalation, and payment-to-first-login timestamps. No schema changes were needed. `npm run typecheck && npm test` passes all 99 tests.
 
 ## Known gaps
 - Task 01 A: Run `npm run db:reset && npm test` once to confirm the reset command itself from an empty database; the current full test run passed against the configured real test database.

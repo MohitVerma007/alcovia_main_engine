@@ -6,6 +6,7 @@ import { registerStage1Routes } from './http/stage1.js';
 import { registerParentRoutes } from './http/parent.js';
 import { registerWorkerRoutes } from './http/worker.js';
 import { registerReminderHandlers } from './domain/jobs/handlers/reminders.js';
+import { registerAppRoutes } from './http/app.js';
 
 export function buildApp(): FastifyInstance {
   registerReminderHandlers();
@@ -22,6 +23,7 @@ export function buildApp(): FastifyInstance {
   registerStage1Routes(app);
   registerParentRoutes(app);
   registerWorkerRoutes(app);
+  registerAppRoutes(app);
   return app;
 }
 
