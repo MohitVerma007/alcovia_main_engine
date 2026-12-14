@@ -5,7 +5,7 @@ Update this file at the end of every phase. It is the only memory between sessio
 ## Status
 - [ ] Task 01 A: scaffold, DB, test harness (implementation complete; acceptance validation blocked because Postgres/Docker is unavailable in this environment)
 - [x] Task 01 B: clock, quiet hours, config service
-- [ ] Task 02 A: state machine + startOnboarding
+- [x] Task 02 A: state machine + startOnboarding
 - [ ] Task 02 B: payment webhook + admin trial endpoint
 - [ ] Task 03 A: templates, enqueue, mock providers, happy-path delivery
 - [ ] Task 03 B: retry, fallback, error classes, guards, attention
@@ -33,10 +33,13 @@ Update this file at the end of every phase. It is the only memory between sessio
 - 2026-12-14, Task 01 B: Store config in the seed's snake_case keys and expose typed camelCase config fields; config load/save performs the mapping and validates both defaults and overrides.
 - 2026-12-14, Task 01 B: Quiet-hours calculations use Luxon with the configured IANA zone, keeping server `TZ` out of business-time decisions and supporting daylight-saving transitions.
 - 2026-12-14, Task 01 B follow-up: Render timezone assertions in the timezone being tested; compare clock deltas inside one transaction to eliminate real-time drift while retaining exact four-hour precision; normalize numeric JSONB scalars returned as strings before config validation.
+- 2026-12-14, Task 02 A: `applyTransition` locks and conditionally updates the current student row, then writes its event and cancels only transition-specific jobs in the same transaction.
+- 2026-12-14, Task 02 A: Trigger uniqueness conflicts throw inside the caller transaction, ensuring the parent inserted before the student is rolled back with the duplicate.
 
 ## Deviations from task files
 - Task 01 A: `npm test` could not complete its Postgres-backed checks because no server is listening on localhost:5432 and Docker Desktop's daemon is unavailable. `npm run typecheck` passes.
 - Task 01 B: Added `src/lib/clock.ts`, `src/lib/time/quietHours.ts`, `src/domain/config.ts`, and tests in `tests/quiet-hours.test.ts` and `tests/clock-config.test.ts`. The initial test run was blocked by sandbox access to Postgres; a subsequent run with local DB access passed all tests.
+- Task 02 A: The prompt named `tasks/task-02-state-machine.md`, which is absent; implemented the matching Phase A specification in `tasks/task-02-stage1-trigger.md`. Added `src/domain/state.ts`, `src/domain/onboarding.ts`, `src/lib/validate.ts`, and `tests/state-onboarding.test.ts`.
 
 ## Known gaps
 - Task 01 A: start Postgres (for example with `docker compose up -d db`), then run `npm run db:reset && npm test`; no DB acceptance test result is available yet.
