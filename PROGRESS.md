@@ -18,7 +18,7 @@ Update this file at the end of every phase. It is the only memory between sessio
 - [x] Task 07 A: decision engine (pure)
 - [x] Task 07 B: question APIs, sample tree, graph validation
 - [x] Task 08 A: admin auth, pipeline, student detail
-- [ ] Task 08 B: needs attention, outbox, timeline
+- [x] Task 08 B: needs attention, outbox, notification history
 - [ ] Task 09 A: controls (trial, pause/resume, resend, clock, tick, mock toggles, simulators)
 - [ ] Task 09 B: config, template and question editors
 - [ ] Task 10 A: stuck sweep, activity ingestion, study-log nudges
@@ -60,6 +60,8 @@ Update this file at the end of every phase. It is the only memory between sessio
 - 2026-12-15, Task 07 B: Admin tree replacement deactivates omitted questions instead of deleting them, preserving foreign-key history and saved answer facts while making the new active tree available immediately.
 - 2026-12-15, Task 08 A: Admin sessions use per-user scrypt hashes, signed 12-hour HMAC cookies, constant-time comparisons, and double-submit CSRF. Cookie-backed writes validate CSRF after Fastify parses the request body; API-key bearer access remains available for automation.
 - 2026-12-15, Task 08 A: Pipeline stage duration comes from `virtual_now()` and default ordering uses oldest `status_changed_at`; admin-rendered data passes through a shared HTML escape helper. A reusable stage/event invariant helper is available to later integration tests.
+- 2026-12-15, Task 08 B: Attention rows combine `v_needs_attention` sources with virtual-clock stage-threshold checks from `stuck_threshold_hours`; the same computed list backs the nav count. Outbox filters are validated at the route boundary, failed rows are highlighted, and student history renders each fallback attempt with its parent channel explanation.
+- 2026-12-15, Task 08 B: Rendered notification bodies redact parent-link tokens before display, preserving Phase A's no-raw-token rule while showing the stored message. No schema changes were needed. `npm run typecheck && npm test` passes all 138 tests.
 
 ## Deviations from task files
 - Task 01 A: `npm test` could not complete its Postgres-backed checks because no server is listening on localhost:5432 and Docker Desktop's daemon is unavailable. `npm run typecheck` passes.
@@ -83,6 +85,8 @@ Update this file at the end of every phase. It is the only memory between sessio
 
 - Task 08 A: Added `scripts/create-admin.ts`, shared auth/session utilities in `src/admin/auth.ts`, admin login/logout and path protection in `src/http/admin-auth.ts`, pipeline and student detail routes in `src/http/admin.ts`, and a shared server-rendered layout in `src/admin-ui/html.ts`. Existing admin and worker APIs accept cookie sessions with CSRF or the previous bearer API key. Added `tests/helpers/assert-stage.ts` and `tests/admin-phase-a.test.ts` for session, wrong password, tampering, CSRF, login rate limiting, pipeline clock/filter/search/pagination/escaping, detail data and stage/event consistency. No schema changes were needed. `npm run typecheck && npm test` passes all 136 tests.
 - Task 08 A deviation: Page queries and route rendering are kept together in `src/http/admin.ts`, with shared escaping and layout in `src/admin-ui/html.ts`; this avoids a second rendering dependency while using server-rendered HTML.
+- Task 08 B: Added `/admin/attention` and `/admin/outbox`, the nav attention count, filters, status-specific guidance, notification attempts and rendered bodies on student detail, fallback-chain explanations, and `tests/admin-phase-b.test.ts`. Tests cover all student attention reasons, threshold timing, mock email bounce, outbox filters, count parity and fallback ordering. No schema changes were needed. `npm run typecheck && npm test` passes all 138 tests.
+- Task 08 B deviation: Raw parent-link tokens in rendered notification bodies are replaced with a redaction marker to honor the existing no-token display invariant.
 
 ## Known gaps
 - Task 01 A: Run `npm run db:reset && npm test` once to confirm the reset command itself from an empty database; the current full test run passed against the configured real test database.

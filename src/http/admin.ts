@@ -2,6 +2,7 @@ import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { getDb } from '../db/client.js';
 import { STATUSES } from '../domain/state.js';
+import { loadConfig } from '../domain/config.js';
 import { escapeHtml, renderAdminPage } from '../admin-ui/html.js';
 
 const pageSize = 50;
@@ -14,6 +15,85 @@ const filterSchema = z.object({
   page: z.coerce.number().int().min(1).max(100_000).default(1),
 }).strict();
 const studentParamSchema = z.object({ id: z.string().uuid() }).strict();
+const outboxFilterSchema = z.object({
+  status: z.enum(['PENDING', 'SENT', 'DELIVERED', 'FAILED', 'BOUNCED', 'INVALID_NUMBER', 'CANCELLED']).optional(),
+  channel: z.enum(['SMS', 'WHATSAPP', 'EMAIL']).optional(),
+  role: z.enum(['PARENT', 'STUDENT', 'CRO']).optional(),
+  from: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
+  to: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
+}).strict().refine((v) => !v.from || !v.to || v.from <= v.to, 'from must not be after to');
+
+interface NotificationRow {
+  id: string; studentId: string; studentName: string; recipientRole: string; channel: string; recipient: string;
+  templateKey: string; status: string; attempts: number; errorCode: string | null; errorMessage: string | null;
+  fallbackOf: string | null; body: string; createdAt: Date; sentAt: Date | null;
+}
+
+interface AttentionRow {
+  key: string; studentId: string; studentName: string; status: string; why: string; since: Date; action: string;
+  notificationId: string | null;
+}
+
+function fallbackExplanation(row: NotificationRow, parent: NotificationRow | undefined): string {
+  if (!parent) return '';
+  const parentResult = parent.status === 'FAILED' ? `failed after ${parent.attempts} ${parent.attempts === 1 ? 'attempt' : 'attempts'}` : `ended ${parent.status.toLowerCase()}`;
+  const childResult = row.status === 'DELIVERED' ? 'sent' : row.status.toLowerCase();
+  const channelName = (channel: string) => channel === 'WHATSAPP' ? 'WhatsApp' : channel;
+  return `${channelName(parent.channel)} ${parentResult}; ${channelName(row.channel)} ${childResult}.`;
+}
+
+function safeRenderedBody(body: string): string {
+  return body.replace(/(\/parent\/)[A-Za-z0-9_-]{30,}(?=\b|[/?#\s]|$)/g, '$1[redacted token]');
+}
+
+async function loadAttentionRows(): Promise<AttentionRow[]> {
+  const db = getDb();
+  const [config, sourceRows, stuckRows] = await Promise.all([
+    loadConfig(db),
+    db<{ studentId: string; studentName: string; status: string; source: string; reason: string | null; notificationId: string | null; since: Date }[]>`
+      SELECT v.student_id AS "studentId", v.name AS "studentName", v.status, v.source, v.reason,
+             v.notification_id AS "notificationId",
+             COALESCE(CASE WHEN v.source = 'NOTIFICATION' THEN n.failed_at ELSE s.attention_since END, n.created_at, s.status_changed_at) AS since
+        FROM v_needs_attention v JOIN students s ON s.id = v.student_id
+        LEFT JOIN notifications n ON n.id = v.notification_id
+       ORDER BY since NULLS LAST, v.student_id, v.notification_id
+    `,
+    db<{ studentId: string; studentName: string; status: string; since: Date; seconds: number }[]>`
+      SELECT s.id AS "studentId", s.name AS "studentName", s.status, s.status_changed_at AS since,
+             extract(epoch FROM (virtual_now() - s.status_changed_at))::float8 AS seconds
+        FROM students s
+    `,
+  ]);
+  const items: AttentionRow[] = sourceRows.map((row) => {
+    const reason = row.reason ?? '';
+    if (row.source === 'NOTIFICATION') {
+      const copy: Record<string, [string, string]> = {
+        FAILED: ['Message delivery failed', 'Review the error and contact the family through another channel.'],
+        BOUNCED: ['Email bounced', 'Verify the email address with the parent and update their contact details.'],
+        INVALID_NUMBER: ['Phone number is invalid', 'Confirm the phone number with the parent before retrying.'],
+      };
+      const [why, action] = copy[reason] ?? ['Notification failed', 'Review the notification and contact details.'];
+      return { key: `notification:${row.notificationId}`, studentId: row.studentId, studentName: row.studentName, status: row.status, why: `${why} (${reason})`, since: row.since, action, notificationId: row.notificationId };
+    }
+    const copy: Record<string, [string, string]> = {
+      REMINDERS_EXHAUSTED: ['Parent reminders exhausted', 'Call the parent and confirm they received the onboarding link.'],
+      DELIVERY_FAILED: ['All delivery channels failed', 'Call the parent to confirm their contact details and share the link.'],
+      INVALID_CONTACT: ['Contact details need verification', 'Confirm the parent phone number or email before resending.'],
+      STUCK: ['Student flagged as stuck', 'Review the current stage and contact the family to unblock onboarding.'],
+    };
+    const [why, action] = copy[reason] ?? ['Student needs attention', 'Review the student journey and contact the family.'];
+    return { key: `student:${row.studentId}:${reason}`, studentId: row.studentId, studentName: row.studentName, status: row.status, why, since: row.since, action, notificationId: null };
+  });
+  const present = new Set(items.map((item) => item.key));
+  for (const row of stuckRows) {
+    const threshold = config.stuckThresholdHours[row.status];
+    if (threshold === undefined || row.seconds <= threshold * 3600 || present.has(`student:${row.studentId}:STUCK`)) continue;
+    items.push({ key: `stuck:${row.studentId}`, studentId: row.studentId, studentName: row.studentName, status: row.status,
+      why: `Stuck in ${row.status.replaceAll('_', ' ')}`, since: row.since,
+      action: 'Review the current stage and contact the family to unblock onboarding.', notificationId: null });
+  }
+  return items.sort((a, b) => a.since.getTime() - b.since.getTime() || a.key.localeCompare(b.key));
+}
 
 interface PipelineRow {
   id: string;
@@ -119,7 +199,7 @@ export function registerAdminPageRoutes(app: FastifyInstance): void {
     const search = filters.search || null;
     try {
       const db = getDb();
-      const [counts, countRows, rows] = await Promise.all([
+      const [counts, countRows, rows, attentionRows] = await Promise.all([
         db<{ status: string; count: number }[]>`SELECT status, count(*)::int AS count FROM students GROUP BY status`,
         db<{ total: number }[]>`
           SELECT count(*)::int AS total FROM students s
@@ -149,10 +229,11 @@ export function registerAdminPageRoutes(app: FastifyInstance): void {
            ORDER BY s.status_changed_at ASC, s.id
            LIMIT ${pageSize} OFFSET ${(filters.page - 1) * pageSize}
         `,
+        loadAttentionRows(),
       ]);
       const countMap = Object.fromEntries(counts.map(({ status, count }) => [status, count]));
       const body = pipelineBody({ rows, counts: countMap, total: countRows[0]?.total ?? 0, filters, csrf: request.adminSession!.csrfToken });
-      return reply.type('text/html; charset=utf-8').send(renderAdminPage({ title: 'Pipeline', body, admin: request.adminUser!, csrfToken: request.adminSession!.csrfToken }));
+      return reply.type('text/html; charset=utf-8').send(renderAdminPage({ title: 'Pipeline', body, admin: request.adminUser!, csrfToken: request.adminSession!.csrfToken, attentionCount: attentionRows.length }));
     } catch (error) {
       request.log.error({ err: error }, 'Admin pipeline query failed');
       return reply.code(500).type('text/html; charset=utf-8').send('Pipeline is temporarily unavailable');
@@ -181,7 +262,7 @@ export function registerAdminPageRoutes(app: FastifyInstance): void {
          WHERE s.id = ${params.data.id}
       `;
       if (!student) return reply.code(404).type('text/html; charset=utf-8').send('Student not found');
-      const [events, jobs, submission, answers] = await Promise.all([
+      const [events, jobs, submission, answers, notifications, attentionRows] = await Promise.all([
         db<{ eventType: string; fromStatus: string | null; toStatus: string; actor: string; createdAt: Date }[]>`
           SELECT event_type AS "eventType", from_status AS "fromStatus", to_status AS "toStatus", actor, created_at AS "createdAt"
             FROM onboarding_events WHERE student_id = ${student.id} ORDER BY id
@@ -200,7 +281,22 @@ export function registerAdminPageRoutes(app: FastifyInstance): void {
             FROM student_answers answer JOIN questions question ON question.id = answer.question_id
            WHERE answer.student_id = ${student.id} ORDER BY answer.answer_order
         `,
+        db<NotificationRow[]>`
+          SELECT n.id, n.student_id AS "studentId", s.name AS "studentName", n.recipient_role AS "recipientRole",
+                 n.channel, n.recipient, n.template_key AS "templateKey", n.status, n.attempts,
+                 n.error_code AS "errorCode", n.error_message AS "errorMessage", n.fallback_of AS "fallbackOf",
+                 n.body, n.created_at AS "createdAt", n.sent_at AS "sentAt"
+            FROM notifications n JOIN students s ON s.id = n.student_id
+           WHERE n.student_id = ${student.id} ORDER BY n.created_at, n.id
+        `,
+        loadAttentionRows(),
       ]);
+      const notificationsById = new Map(notifications.map((notification) => [notification.id, notification]));
+      const notificationRows = notifications.map((notification) => {
+        const parent = notification.fallbackOf ? notificationsById.get(notification.fallbackOf) : undefined;
+        const explanation = fallbackExplanation(notification, parent);
+        return `<tr id="notification-${escapeHtml(notification.id)}" class="${['FAILED', 'BOUNCED', 'INVALID_NUMBER'].includes(notification.status) ? 'failed' : ''}"><td>${escapeHtml(fmtDate(notification.createdAt))}</td><td>${escapeHtml(notification.recipientRole)} · ${escapeHtml(notification.channel)}<br>${escapeHtml(notification.recipient)}</td><td>${escapeHtml(notification.templateKey)}</td><td>${escapeHtml(notification.status)}</td><td>${notification.attempts}</td><td>${escapeHtml(notification.errorCode ?? notification.errorMessage ?? '—')}</td><td>${parent ? `Fallback of ${escapeHtml(parent.channel)} · ${escapeHtml(explanation)}` : notification.fallbackOf ? `Fallback of ${escapeHtml(notification.fallbackOf)}` : 'Original'}${notification.fallbackOf ? `<br><a href="#notification-${encodeURIComponent(notification.fallbackOf)}">View parent</a>` : ''}</td><td><pre>${escapeHtml(safeRenderedBody(notification.body))}</pre></td></tr>`;
+      }).join('');
       const fact = (label: string, value: unknown) => `<div class="card"><span class="muted">${label}</span><br><strong>${escapeHtml(value ?? '—')}</strong></div>`;
       const body = `<p><a href="/admin">← Back to pipeline</a></p><h1>${escapeHtml(student.name)}</h1>
         <section class="details">
@@ -219,11 +315,68 @@ export function registerAdminPageRoutes(app: FastifyInstance): void {
         <section><h2>Parent form submission</h2>${submission[0] ? `<div class="card"><p>Submitted ${escapeHtml(fmtDate(submission[0].submittedAt))} · student phone ${escapeHtml(submission[0].studentPhone ?? 'not provided')}</p><pre>${escapeHtml(jsonText(submission[0].data))}</pre></div>` : '<p class="muted">No form submission yet.</p>'}</section>
         <section><h2>Answers</h2><div class="table-wrap"><table><thead><tr><th>Question</th><th>Answer</th><th>Answered at</th></tr></thead><tbody>
           ${answers.map((answer) => `<tr><td>${escapeHtml(answer.text)}<br><span class="muted">${escapeHtml(answer.key)}</span></td><td><pre>${escapeHtml(jsonText(answer.answer))}</pre></td><td>${escapeHtml(fmtDate(answer.answeredAt))}</td></tr>`).join('') || '<tr><td colspan="3">No answers recorded.</td></tr>'}
+        </tbody></table></div></section>
+        <section id="notifications"><h2>Notification history</h2><p class="muted">Fallback rows reference the failed parent attempt and are shown in creation order.</p><div class="table-wrap"><table><thead><tr><th>Time</th><th>Recipient</th><th>Template</th><th>Status</th><th>Attempts</th><th>Error</th><th>Fallback chain</th><th>Rendered body</th></tr></thead><tbody>
+          ${notificationRows || '<tr><td colspan="8">No notifications recorded.</td></tr>'}
         </tbody></table></div></section>`;
-      return reply.type('text/html; charset=utf-8').send(renderAdminPage({ title: student.name, body, admin: request.adminUser!, csrfToken: request.adminSession!.csrfToken }));
+      return reply.type('text/html; charset=utf-8').send(renderAdminPage({ title: student.name, body, admin: request.adminUser!, csrfToken: request.adminSession!.csrfToken, attentionCount: attentionRows.length }));
     } catch (error) {
       request.log.error({ err: error }, 'Admin student detail query failed');
       return reply.code(500).type('text/html; charset=utf-8').send('Student details are temporarily unavailable');
+    }
+  });
+
+  app.get('/admin/attention', async (_request, reply) => {
+    try {
+      const rows = await loadAttentionRows();
+      const body = `<h1>Needs attention</h1><p class="muted">${rows.length} open items · oldest first</p><div class="table-wrap"><table><thead><tr><th>Student</th><th>Stage</th><th>Why</th><th>Since</th><th>Suggested action</th></tr></thead><tbody>
+        ${rows.map((row) => `<tr><td><a href="/admin/students/${encodeURIComponent(row.studentId)}">${escapeHtml(row.studentName)}</a>${row.notificationId ? `<br><a href="/admin/students/${encodeURIComponent(row.studentId)}#notification-${encodeURIComponent(row.notificationId)}">View notification</a>` : ''}</td><td>${escapeHtml(row.status.replaceAll('_', ' '))}</td><td>${escapeHtml(row.why)}</td><td>${escapeHtml(fmtDate(row.since))}</td><td>${escapeHtml(row.action)}</td></tr>`).join('') || '<tr><td colspan="5">No open attention items.</td></tr>'}
+        </tbody></table></div>`;
+      return reply.type('text/html; charset=utf-8').send(renderAdminPage({ title: 'Needs attention', body, admin: _request.adminUser!, csrfToken: _request.adminSession!.csrfToken, attentionCount: rows.length }));
+    } catch (error) {
+      _request.log.error({ err: error }, 'Admin attention query failed');
+      return reply.code(500).type('text/html; charset=utf-8').send('Attention list is temporarily unavailable');
+    }
+  });
+
+  app.get('/admin/outbox', async (request, reply) => {
+    const parsed = outboxFilterSchema.safeParse(request.query);
+    if (!parsed.success) return reply.code(400).type('text/html; charset=utf-8').send('Invalid outbox filters');
+    const filters = parsed.data;
+    try {
+      const db = getDb();
+      const [rows, attentionRows] = await Promise.all([
+        db<NotificationRow[]>`
+          SELECT n.id, n.student_id AS "studentId", s.name AS "studentName", n.recipient_role AS "recipientRole",
+                 n.channel, n.recipient, n.template_key AS "templateKey", n.status, n.attempts,
+                 n.error_code AS "errorCode", n.error_message AS "errorMessage", n.fallback_of AS "fallbackOf",
+                 n.body, n.created_at AS "createdAt", n.sent_at AS "sentAt"
+            FROM notifications n JOIN students s ON s.id = n.student_id
+           WHERE (${filters.status ?? null}::text IS NULL OR n.status = ${filters.status ?? null})
+             AND (${filters.channel ?? null}::text IS NULL OR n.channel = ${filters.channel ?? null})
+             AND (${filters.role ?? null}::text IS NULL OR n.recipient_role = ${filters.role ?? null})
+             AND (${filters.from ?? null}::date IS NULL OR n.created_at >= ${filters.from ?? null}::date)
+             AND (${filters.to ?? null}::date IS NULL OR n.created_at < (${filters.to ?? null}::date + interval '1 day'))
+           ORDER BY n.created_at DESC, n.id DESC
+        `,
+        loadAttentionRows(),
+      ]);
+      const map = new Map(rows.map((row) => [row.id, row]));
+      const body = `<h1>Notification outbox</h1><form class="filters" method="get" action="/admin/outbox">
+        <label>Status<select name="status"><option value="">All</option>${['PENDING','SENT','DELIVERED','FAILED','BOUNCED','INVALID_NUMBER','CANCELLED'].map((value) => `<option${selected(filters.status ?? '', value)}>${value}</option>`).join('')}</select></label>
+        <label>Channel<select name="channel"><option value="">All</option>${['SMS','WHATSAPP','EMAIL'].map((value) => `<option${selected(filters.channel ?? '', value)}>${value}</option>`).join('')}</select></label>
+        <label>Recipient role<select name="role"><option value="">All</option>${['PARENT','STUDENT','CRO'].map((value) => `<option${selected(filters.role ?? '', value)}>${value}</option>`).join('')}</select></label>
+        <label>From<input type="date" name="from" value="${escapeHtml(filters.from ?? '')}"></label><label>To<input type="date" name="to" value="${escapeHtml(filters.to ?? '')}"></label><button type="submit">Filter</button>
+      </form><p class="muted">${rows.length} notification records · rendered bodies shown as stored</p><div class="table-wrap"><table><thead><tr><th>Time</th><th>Student</th><th>Role</th><th>Channel / recipient</th><th>Template</th><th>Status</th><th>Attempts</th><th>Error</th><th>Fallback</th><th>Rendered body</th></tr></thead><tbody>
+        ${rows.map((row) => {
+          const parent = row.fallbackOf ? map.get(row.fallbackOf) : undefined;
+          return `<tr class="${['FAILED','BOUNCED','INVALID_NUMBER'].includes(row.status) ? 'failed' : ''}"><td>${escapeHtml(fmtDate(row.createdAt))}</td><td><a href="/admin/students/${encodeURIComponent(row.studentId)}">${escapeHtml(row.studentName)}</a></td><td>${escapeHtml(row.recipientRole)}</td><td>${escapeHtml(row.channel)}<br>${escapeHtml(row.recipient)}</td><td>${escapeHtml(row.templateKey)}</td><td>${escapeHtml(row.status)}</td><td>${row.attempts}</td><td>${escapeHtml(row.errorCode ?? row.errorMessage ?? '—')}</td><td>${parent ? `${escapeHtml(parent.channel)} → ${escapeHtml(row.channel)} · ${escapeHtml(fallbackExplanation(row, parent))}` : row.fallbackOf ? `Parent ${escapeHtml(row.fallbackOf)}` : 'Original'}</td><td><pre>${escapeHtml(safeRenderedBody(row.body))}</pre></td></tr>`;
+        }).join('') || '<tr><td colspan="10">No notifications match these filters.</td></tr>'}
+      </tbody></table></div>`;
+      return reply.type('text/html; charset=utf-8').send(renderAdminPage({ title: 'Outbox', body, admin: request.adminUser!, csrfToken: request.adminSession!.csrfToken, attentionCount: attentionRows.length }));
+    } catch (error) {
+      request.log.error({ err: error }, 'Admin outbox query failed');
+      return reply.code(500).type('text/html; charset=utf-8').send('Outbox is temporarily unavailable');
     }
   });
 }
