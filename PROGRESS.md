@@ -15,7 +15,7 @@ Update this file at the end of every phase. It is the only memory between sessio
 - [x] Task 05 B: reminders, quiet-hour push, escalation
 - [x] Task 06 A: form submit + APK
 - [x] Task 06 B: launch ping, first login, app reminders
-- [ ] Task 07 A: decision engine (pure)
+- [x] Task 07 A: decision engine (pure)
 - [ ] Task 07 B: question APIs, sample tree, graph validation
 - [ ] Task 08 A: admin auth, pipeline, student detail
 - [ ] Task 08 B: needs attention, outbox, timeline
@@ -55,6 +55,7 @@ Update this file at the end of every phase. It is the only memory between sessio
 - 2026-12-14, Task 06 A: APP_LINK goes to the parent's phone and email plus the student's phone only when a number exists; app-facing templates are stage-guarded to the install stages.
 - 2026-12-14, Task 06 B: App ping and first-login events are idempotent and authenticated with constant-time app-key comparison; first login from APP_INSTALL_PENDING records a synthetic launch event, backfills launch time, and uses the shared transition to cancel reminders.
 - 2026-12-14, Task 06 B: Parent and app reminders share one transactional handler for stage guards, actual-processing-time cadence, quiet-hour scheduling, and escalation; app-stage escalation notifications remain deliverable while those stages are current.
+- 2026-12-15, Task 07 A: Kept routing and fact evaluation pure and deterministic; conditions fail closed on missing facts, rule targets are filtered through `show_if`, and optional text personalization can only replace text at existing block positions.
 
 ## Deviations from task files
 - Task 01 A: `npm test` could not complete its Postgres-backed checks because no server is listening on localhost:5432 and Docker Desktop's daemon is unavailable. `npm run typecheck` passes.
@@ -71,9 +72,11 @@ Update this file at the end of every phase. It is the only memory between sessio
 - Task 06 A: Added `src/domain/parent-form.ts`, the rate-limited `POST /api/parent/:token/submit` route, the native form-urlencoded parser and thank-you response, APP_LINK/APP_REMINDER/CRO_APP_REMINDER/CRO_FORM_COMPLETED seed templates, and `tests/task06-form.test.ts`. Added app-stage guards for APP_LINK and reminder templates. No schema changes were needed. `npm run typecheck && npm test` passes all 93 tests.
 - Task 06 A deviation: The parent page uses a native URL-encoded form, so its content type is parsed in the existing parent route registration; JSON clients use the same endpoint and response remains data-minimal.
 - Task 06 B: Added `src/domain/app-events.ts`, `src/http/app.ts`, shared reminder logic in `src/domain/jobs/handlers/reminder-common.ts`, and `tests/task06-app.test.ts`; wired app routes and APP_INSTALL_REMINDER registration and expanded escalation delivery stage guards. Tests cover auth, missing/unknown students, ping/login idempotency, synthetic launch, reminder cancellation and delivery guards, interval/quiet-hour behavior, escalation, and payment-to-first-login timestamps. No schema changes were needed. `npm run typecheck && npm test` passes all 99 tests.
+- Task 07 A: Added pure decision modules under `src/domain/decision/` for condition evaluation, fact computation, question selection, gated content/summary blocks, answer validation, graph validation, and safe optional text personalization. Added `questions.content_blocks JSONB NOT NULL DEFAULT '[]'::jsonb` to `db/schema.sql` and rebuilt the database. Added table-driven, branch-safety, validation, and seeded random tree-walk tests in `tests/decision-engine.test.ts`. `npm run typecheck && npm test` passes all 124 tests.
+- Task 07 A deviation: Stabilized an existing Task 04 Stage 2 test that ordered equal-timestamp notification rows by random UUID; it now asserts the same exact sequence multiset independent of UUID order.
 
 ## Known gaps
 - Task 01 A: Run `npm run db:reset && npm test` once to confirm the reset command itself from an empty database; the current full test run passed against the configured real test database.
 
 ## Schema changes made after the initial db/schema.sql
-(none yet)
+- Task 07 A: Added `questions.content_blocks JSONB NOT NULL DEFAULT '[]'::jsonb` for fact-gated content shown with questions.

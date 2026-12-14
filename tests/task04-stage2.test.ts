@@ -143,7 +143,7 @@ describe('Task 04 Stage 2 wiring', () => {
        WHERE student_id = ${studentId} AND template_key = 'PARENT_FORM_LINK'
        ORDER BY created_at, id
     `;
-    expect(rows.map(({ seq }) => seq)).toEqual(['0', '0', 'resend-0', 'resend-0', 'resend-1', 'resend-1']);
+    expect(rows.map(({ seq }) => seq).sort()).toEqual(['0', '0', 'resend-0', 'resend-0', 'resend-1', 'resend-1'].sort());
     expect(rows.filter(({ seq }) => seq.startsWith('resend-')).map(({ body }) => body.includes('/parent/'))).toEqual([true, true, true, true]);
     expect(rows.filter(({ seq }) => seq.startsWith('resend-')).every(({ next_attempt_at }) =>
       DateTime.fromJSDate(next_attempt_at, { zone: 'Asia/Kolkata' }).toFormat('yyyy-MM-dd HH:mm') === '2026-12-15 08:00')).toBe(true);

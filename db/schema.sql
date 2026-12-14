@@ -253,6 +253,7 @@ CREATE TABLE questions (
   sets_facts   JSONB NOT NULL DEFAULT '{}',
   -- Ordered branching: [{"when":{...},"next":"exam_name"},{"default":"career_goal"}]
   next_rules   JSONB NOT NULL DEFAULT '[]',
+  content_blocks JSONB NOT NULL DEFAULT '[]'::jsonb,
   active       BOOLEAN NOT NULL DEFAULT TRUE,
   version      INT NOT NULL DEFAULT 1,
   updated_at   TIMESTAMPTZ NOT NULL DEFAULT now()
