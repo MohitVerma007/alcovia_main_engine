@@ -31,7 +31,8 @@ function validateQuietHours(q: QuietHours): { from: number; until: number } {
 
 function localTime(at: Date, q: QuietHours): DateTime {
   if (!Number.isFinite(at.getTime())) throw new InvalidQuietHours('Input time must be a valid Date');
-  const local = DateTime.fromJSDate(at, { zone: q.timezone });
+  // Always convert the absolute instant into the configured business zone before calendar math.
+  const local = DateTime.fromJSDate(at, { zone: 'utc' }).setZone(q.timezone);
   if (!local.isValid) throw new InvalidQuietHours(local.invalidExplanation ?? 'Could not convert input time');
   return local;
 }

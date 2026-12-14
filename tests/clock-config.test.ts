@@ -1,24 +1,26 @@
 import { describe, expect, it } from 'vitest';
 import { DateTime } from 'luxon';
-import { getDb } from '../src/db/client.js';
+import { getDb, withTx } from '../src/db/client.js';
 import { advanceClock, dbNow, getClockInfo, resetClock, setClockTo } from '../src/lib/clock.js';
 import { loadConfig, saveConfigKey } from '../src/domain/config.js';
 
 describe('virtual clock', () => {
   it('sets, advances, reports, and resets virtual time', async () => {
     const target = DateTime.fromISO('2026-12-14T10:00:00', { zone: 'Asia/Kolkata' }).toJSDate();
-    await setClockTo(getDb(), target);
-    expect(Math.abs((await dbNow(getDb())).getTime() - target.getTime())).toBeLessThanOrEqual(1000);
-    const start = await dbNow(getDb());
-    await advanceClock(getDb(), 240);
-    expect((await dbNow(getDb())).getTime() - start.getTime()).toBe(4 * 60 * 60 * 1000);
-    const info = await getClockInfo(getDb());
-    expect(info.virtualNow).toBeInstanceOf(Date);
-    expect(info.realNow).toBeInstanceOf(Date);
-    expect(info.offsetSeconds).toBeGreaterThan(0);
-    await resetClock(getDb());
-    const reset = await getClockInfo(getDb());
-    expect(Math.abs(reset.virtualNow.getTime() - reset.realNow.getTime())).toBeLessThanOrEqual(1000);
+    await withTx(async (tx) => {
+      await setClockTo(tx, target);
+      expect(Math.abs((await dbNow(tx)).getTime() - target.getTime())).toBeLessThanOrEqual(1000);
+      const start = await dbNow(tx);
+      await advanceClock(tx, 240);
+      expect((await dbNow(tx)).getTime() - start.getTime()).toBe(4 * 60 * 60 * 1000);
+      const info = await getClockInfo(tx);
+      expect(info.virtualNow).toBeInstanceOf(Date);
+      expect(info.realNow).toBeInstanceOf(Date);
+      expect(info.offsetSeconds).not.toBe(0);
+      await resetClock(tx);
+      const reset = await getClockInfo(tx);
+      expect(Math.abs(reset.virtualNow.getTime() - reset.realNow.getTime())).toBeLessThanOrEqual(1000);
+    });
   });
 });
 

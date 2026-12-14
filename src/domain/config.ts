@@ -78,8 +78,20 @@ const dbValueSchemas: Record<ConfigKey, z.ZodTypeAny> = {
 };
 
 function mapStoredValue(key: ConfigKey, value: unknown): unknown {
+  value = parseJsonNumericStrings(value);
   if (key === 'quiet_hours' || key === 'retry' || key === 'escalation') {
     return dbValueSchemas[key].parse(value);
+  }
+  return value;
+}
+
+function parseJsonNumericStrings(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(parseJsonNumericStrings);
+  if (typeof value === 'string' && /^[+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?$/i.test(value)) {
+    return Number(value);
+  }
+  if (typeof value === 'object' && value !== null) {
+    return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, parseJsonNumericStrings(item)]));
   }
   return value;
 }
