@@ -2,6 +2,7 @@ import Fastify, { type FastifyInstance } from 'fastify';
 import { pathToFileURL } from 'node:url';
 import { getDb } from './db/client.js';
 import { getEnv } from './config/env.js';
+import { registerStage1Routes } from './http/stage1.js';
 
 export function buildApp(): FastifyInstance {
   const app = Fastify({ logger: process.env.NODE_ENV !== 'test' });
@@ -14,6 +15,7 @@ export function buildApp(): FastifyInstance {
       return reply.code(503).send({ status: 'unavailable' });
     }
   });
+  registerStage1Routes(app);
   return app;
 }
 
