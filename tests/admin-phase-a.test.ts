@@ -133,7 +133,18 @@ describe('Task 08 admin Phase A', () => {
     expect(pipeline.body).toContain('&lt;script&gt;alert(&quot;ops&quot;)&lt;/script&gt; Admin');
     expect(pipeline.body).not.toContain('<script>alert("ops")</script>');
     expect(pipeline.body).toContain('ACTIVE');
-    expect(pipeline.body).toContain('stuck for 2h 5m');
+    expect(pipeline.body).toContain('in stage for 2h 5m');
+    expect(pipeline.body).not.toContain('stuck for');
+
+    const detail = await app.inject({ method: 'GET', url: `/admin/students/${journeyId}`, headers: { cookie: session.header } });
+    expect(detail.statusCode).toBe(200);
+    expect(detail.body).toContain('Time in stage</span><br><strong>in stage for 2h 5m');
+    expect(detail.body).toContain('Attention</span><br><strong>None');
+    expect(detail.body).not.toContain('stuck for');
+
+    const attention = await app.inject({ method: 'GET', url: '/admin/attention', headers: { cookie: session.header } });
+    expect(attention.statusCode).toBe(200);
+    expect(attention.body).not.toContain('&lt;script&gt;alert');
 
     const filtered = await app.inject({ method: 'GET', url: '/admin?stage=APP_INSTALLED&attention=yes', headers: { cookie: session.header } });
     expect(filtered.statusCode).toBe(200);

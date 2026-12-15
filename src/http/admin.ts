@@ -157,7 +157,7 @@ function pipelineBody(input: {
     <td><input type="checkbox" name="student_check" value="${escapeHtml(row.id)}" aria-label="Select ${escapeHtml(row.name)}"><br><a href="/admin/students/${encodeURIComponent(row.id)}">${escapeHtml(row.name)}</a><br><span class="muted">${escapeHtml(row.phone ?? 'No student phone')}</span></td>
     <td>${escapeHtml(row.parentName)}<br><span class="muted">${escapeHtml(row.parentPhone)} · ${escapeHtml(row.parentEmail)}</span></td>
     <td>${escapeHtml(row.croName)}</td>
-    <td><span class="badge">${escapeHtml(row.stage.replaceAll('_', ' '))}</span><br><span class="muted">stuck for ${escapeHtml(duration(row.stageSeconds))}</span></td>
+    <td><span class="badge">${escapeHtml(row.stage.replaceAll('_', ' '))}</span><br><span class="muted">in stage for ${escapeHtml(duration(row.stageSeconds))}</span></td>
     <td>${row.automationPaused ? 'Paused' : 'Running'}</td>
     <td>${row.needsAttention ? `<span class="badge alert">${escapeHtml(row.attentionReason ?? 'Needs attention')}</span>` : '—'}</td>
     <td>${escapeHtml(row.lastNotificationStatus ?? '—')}</td>
@@ -328,7 +328,7 @@ export function registerAdminPageRoutes(app: FastifyInstance): void {
         <h3>Activity timeline</h3><ul class="timeline">${activityTimeline || '<li>No activity recorded.</li>'}</ul></section>`;
       const body = `<p><a href="/admin">← Back to pipeline</a></p><h1>${escapeHtml(student.name)}</h1>
         <section class="details">
-          ${fact('Student ID', student.id)}${fact('Stage', student.status)}${fact('Time in stage', `stuck for ${duration(student.stageSeconds)}`)}
+          ${fact('Student ID', student.id)}${fact('Stage', student.status)}${fact('Time in stage', `in stage for ${duration(student.stageSeconds)}`)}
           ${fact('Stage changed at', fmtDate(student.statusChangedAt))}${fact('Automation', student.automationPaused ? `Paused since ${fmtDate(student.pausedSince)}` : 'Running')}
           ${fact('Attention', student.needsAttention ? student.attentionReason : 'None')}${fact('Trigger', `${student.triggerType} · ${student.triggerKey}`)}
           ${fact('Student phone', student.phone)}${fact('Parent', student.parentName)}${fact('Parent phone', student.parentPhone)}${fact('Parent email', student.parentEmail)}
