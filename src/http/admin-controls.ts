@@ -48,7 +48,10 @@ function actor(request: FastifyRequest): string {
   return `admin:${request.adminUser.id}`;
 }
 function simulatorsEnabled(): boolean {
-  return process.env.NODE_ENV !== 'production' || process.env.ENABLE_SIMULATORS === 'true';
+  return (
+    process.env.NODE_ENV !== 'production' ||
+    process.env.ENABLE_ADMIN_SIMULATORS === 'true'
+  );
 }
 function hiddenCsrf(request: FastifyRequest): string {
   return `<input type="hidden" name="_csrf" value="${escapeHtml(request.adminSession!.csrfToken)}">`;
