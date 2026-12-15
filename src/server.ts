@@ -15,6 +15,7 @@ import { registerAdminEditorRoutes } from './http/admin-editors.js';
 import { registerActivityRoutes } from './http/activity.js';
 import { registerStudyLogHandler } from './domain/jobs/handlers/study-log.js';
 import { registerInactivityHandler } from './domain/jobs/handlers/inactivity.js';
+import { registerAdminMetricsRoutes } from './http/admin-metrics.js';
 
 export function buildApp(): FastifyInstance {
   registerReminderHandlers();
@@ -41,6 +42,7 @@ export function buildApp(): FastifyInstance {
   registerAdminPageRoutes(app);
   registerAdminControlRoutes(app);
   registerAdminEditorRoutes(app);
+  registerAdminMetricsRoutes(app);
   return app;
 }
 

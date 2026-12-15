@@ -3,7 +3,7 @@ services:
     image: postgres:16
     environment:
       POSTGRES_USER: alcovia
-      POSTGRES_PASSWORD: alcovia
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-alcovia}
       POSTGRES_DB: alcovia
     ports:
       - "5432:5432"
@@ -15,6 +15,54 @@ services:
       interval: 3s
       timeout: 3s
       retries: 20
+
+  db-init:
+    build: .
+    env_file: .env
+    environment:
+      DATABASE_URL: postgres://alcovia:${POSTGRES_PASSWORD:-alcovia}@db:5432/alcovia
+    command: ["node", "--env-file=.env", "--import", "tsx", "scripts/db-init-if-empty.ts"]
+    depends_on:
+      db:
+        condition: service_healthy
+    restart: "no"
+
+  web:
+    build: .
+    env_file: .env
+    environment:
+      DATABASE_URL: postgres://alcovia:${POSTGRES_PASSWORD:-alcovia}@db:5432/alcovia
+      PORT: 3000
+      APP_BASE_URL: http://localhost:3000
+    ports:
+      - "3000:3000"
+    depends_on:
+      db-init:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/healthz').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 10s
+      timeout: 3s
+      retries: 10
+      start_period: 10s
+    restart: unless-stopped
+
+  worker:
+    build: .
+    env_file: .env
+    environment:
+      DATABASE_URL: postgres://alcovia:${POSTGRES_PASSWORD:-alcovia}@db:5432/alcovia
+    command: ["npm", "run", "worker"]
+    depends_on:
+      db-init:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD-SHELL", "node -e 'process.kill(1, 0)'"]
+      interval: 15s
+      timeout: 3s
+      retries: 3
+      start_period: 10s
+    restart: unless-stopped
 
 volumes:
   alcovia_pgdata:
