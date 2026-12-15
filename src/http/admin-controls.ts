@@ -13,6 +13,7 @@ import { dbNow } from '../lib/clock.js';
 import { getOrIssueLink } from '../domain/tokens.js';
 import { recordAppLaunchedTx, recordFirstLoginTx } from '../domain/app-events.js';
 import { escapeHtml, renderAdminPage } from '../admin-ui/html.js';
+import { simulatorsEnabled } from '../admin/simulators.js';
 import { signedRawBody } from './stage1.js';
 const csrfField = { _csrf: z.string().optional() };
 const adminContactsSchema = contactsSchema.extend({
@@ -46,12 +47,6 @@ const simulatorAnswerSchema = z.object({ student_id: z.string().uuid(), answer: 
 function actor(request: FastifyRequest): string {
   if (!request.adminUser) throw new Error('Admin session required');
   return `admin:${request.adminUser.id}`;
-}
-function simulatorsEnabled(): boolean {
-  return (
-    process.env.NODE_ENV !== 'production' ||
-    process.env.ENABLE_ADMIN_SIMULATORS === 'true'
-  );
 }
 function hiddenCsrf(request: FastifyRequest): string {
   return `<input type="hidden" name="_csrf" value="${escapeHtml(request.adminSession!.csrfToken)}">`;
