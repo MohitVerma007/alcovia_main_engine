@@ -7,6 +7,7 @@
     "dev": "tsx watch src/server.ts",
     "start": "tsx src/server.ts",
     "worker": "tsx src/worker/index.ts",
+    "demo": "node --env-file=.env --import tsx scripts/demo.ts",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "db:init": "tsx scripts/db-init.ts",
