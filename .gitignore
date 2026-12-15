@@ -2,7 +2,7 @@ node_modules/
 dist/
 .env
 coverage/
-AGENTS.md
-PROGRESS.md
-START_HERE.md
+.AGENTS.md
+.PROGRESS.md
+.START_HERE.md
 tasks/
